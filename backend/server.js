@@ -270,24 +270,36 @@ function ensureSchema() {
 
 
 
+// ✅ EXPORT APP FOR SERVERLESS / VERCEL & TESTS
+module.exports = app;
+
 const PORT = process.env.PORT || 5000;
 let server;
 
-// ✅ Start: run schema migration, then start market trends and HTTP server
-try {
-    ensureSchema();
-    db.testConnection().then(() => {
-        marketTrendService.start(60000); // Update prices every 60 seconds
-        server = app.listen(PORT, () => {
-            console.log(`🚀 Server running on port ${PORT}`);
+// ✅ Local standalone execution vs Serverless execution
+if (require.main === module) {
+    try {
+        ensureSchema();
+        db.testConnection().then(() => {
+            marketTrendService.start(60000); // Update prices every 60 seconds
+            server = app.listen(PORT, () => {
+                console.log(`🚀 Server running on port ${PORT}`);
+            });
+        }).catch((err) => {
+            console.error('❌ DB connection test failed:', err);
+            process.exit(1);
         });
-    }).catch((err) => {
-        console.error('❌ DB connection test failed:', err);
+    } catch (err) {
+        console.error('❌ Schema migration failed:', err);
         process.exit(1);
-    });
-} catch (err) {
-    console.error('❌ Schema migration failed:', err);
-    process.exit(1);
+    }
+} else {
+    // When imported in a serverless environment (e.g. Vercel)
+    try {
+        ensureSchema();
+    } catch (err) {
+        console.warn('Serverless schema check note:', err.message);
+    }
 }
 
 // ✅ GRACEFUL SHUTDOWN

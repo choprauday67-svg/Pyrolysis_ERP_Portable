@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/assets/(.*)",
+      "destination": "/frontend/assets/$1"
+    },
+    {
+      "source": "/marketTrends.js",
+      "destination": "/frontend/marketTrends.js"
+    },
+    {
+      "source": "/biz-styles.css",
+      "destination": "/frontend/biz-styles.css"
+    },
+    {
+      "source": "/biz-modules.js",
+      "destination": "/frontend/biz-modules.js"
+    },
+    {
+      "source": "/biz-dashboard.js",
+      "destination": "/frontend/biz-dashboard.js"
+    },
+    {
+      "source": "/favicon.svg",
+      "destination": "/frontend/favicon.svg"
+    },
+    {
+      "source": "/(.*\\.html)",
+      "destination": "/frontend/$1"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/frontend/index.html"
+    }
+  ]
+}

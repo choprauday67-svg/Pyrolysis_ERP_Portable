@@ -17,13 +17,28 @@
 const Database = require('better-sqlite3');
 const path     = require('path');
 const fs       = require('fs');
+const os       = require('os');
 require('dotenv').config();
 
 // ── Resolve DB path ────────────────────────────────────────────────────────────
-// Prefer DB_PATH env var, fallback to pyrolysis_erp.db in the backend directory
-const DB_PATH = process.env.DB_PATH
-  ? path.resolve(__dirname, '..', process.env.DB_PATH)
-  : path.join(__dirname, '..', 'pyrolysis_erp.db');
+// Prefer DB_PATH env var; for Vercel / serverless default to /tmp, fallback to pyrolysis_erp.db in backend
+let DB_PATH;
+if (process.env.DB_PATH) {
+  DB_PATH = path.resolve(__dirname, '..', process.env.DB_PATH);
+} else if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  DB_PATH = path.join(os.tmpdir(), 'pyrolysis_erp.db');
+  const localDb = path.join(__dirname, '..', 'pyrolysis_erp.db');
+  if (fs.existsSync(localDb) && !fs.existsSync(DB_PATH)) {
+    try {
+      fs.copyFileSync(localDb, DB_PATH);
+      console.log(`✅ Copied seed database to writable serverless location: ${DB_PATH}`);
+    } catch (e) {
+      console.warn('Could not copy seed DB to /tmp:', e.message);
+    }
+  }
+} else {
+  DB_PATH = path.join(__dirname, '..', 'pyrolysis_erp.db');
+}
 
 if (!fs.existsSync(DB_PATH)) {
   console.warn(`⚠️  SQLite DB not found at ${DB_PATH} — a new database will be created.`);
