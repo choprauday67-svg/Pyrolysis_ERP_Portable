@@ -368,9 +368,15 @@
 
   <script src="/biz-modules.js"></script>
   <script>
+    if (!window.bizHelpers.enforcePageAuth(['Admin', 'Accountant'])) {
+      // Redirect handled by enforcePageAuth
+
+    }
+
     window.bizHelpers.buildNav();
 
     const fmt  = (v) => window.bizHelpers.formatCurrency(v);
+
     const fmtN = (v) => Number(v).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
 
     /* Product colour palette */

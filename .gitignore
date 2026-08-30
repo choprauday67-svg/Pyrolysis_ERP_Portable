@@ -2,23 +2,40 @@
 node_modules/
 **/node_modules/
 
-# Environment
+# Environment files
 .env
-.env.*
+.env.local
+.env.*.local
 
 # Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# Build
+# Build and distribution
 dist/
 build/
+*.bak
+*.backup
 
-# VS Code
-.vscode/
-
-# OS
-.DS_Store
-Thumbs.db
-
+# SQLite temporary journal and lock files
 *.db-shm
 *.db-wal
+*.db-journal
+*.sqlite-journal
+
+# Debug / Temporary output files
+backend/tests/*.pdf
+test-invoice.pdf
+*.pdf.tmp
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3

@@ -4,31 +4,37 @@ const Rates = require('../models/ratesModel');
 exports.createBooking = async (req, res) => {
     try {
         const { product_type, quantity } = req.body;
+        const numQty = parseFloat(quantity);
+        if (!numQty || numQty <= 0) {
+            return res.status(400).json({ message: "Invalid quantity for booking" });
+        }
+
         const rate = await Rates.getRate(product_type);
-        
         if (!rate) {
             return res.status(400).json({ message: "Invalid product type for booking" });
         }
 
-        const totalPrice = parseFloat(rate) * parseFloat(quantity);
+        const totalPrice = parseFloat(rate) * numQty;
         const bookingId = await Booking.create({
             user_id: req.user.id,
             product_type,
-            quantity,
+            quantity: numQty,
             total_price: totalPrice,
-            date: new Date()
+            status: 'Pending'
         });
 
         res.status(201).json({ 
+            success: true,
             message: "Booking submitted for processing", 
             bookingId,
             totalPrice 
         });
     } catch (err) {
         console.error("Booking error:", err);
-        res.status(500).json({ message: "System error during booking execution" });
+        res.status(500).json({ success: false, message: "System error during booking execution" });
     }
 };
+
 
 exports.getCustomerBookings = async (req, res) => {
     try {

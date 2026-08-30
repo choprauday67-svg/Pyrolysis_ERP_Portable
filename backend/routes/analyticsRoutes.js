@@ -1,8 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { getProfitAnalytics } = require('../controllers/analyticsController');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
 
-router.get('/profit', protect, getProfitAnalytics);
+router.get('/profit', protect, authorize('Accountant'), getProfitAnalytics);
 
 module.exports = router;
+
+

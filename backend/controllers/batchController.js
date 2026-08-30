@@ -35,8 +35,8 @@ exports.createBatch = async (req, res) => {
             batch_number: batch_number || `BATCH-${Date.now()}`,
             input_tyres,
             status: status || 'Planned',
-            start_time: start_time || (status === 'In-Progress' ? new Date() : null),
-            date: date || new Date()
+            start_time: start_time || (status === 'In-Progress' ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null),
+            date: date || new Date().toISOString().slice(0, 10)
         });
 
         const newBatch = await Batch.getById(newId);
@@ -52,7 +52,7 @@ exports.updateBatch = async (req, res) => {
         
         // Auto-set end_time if status changed to Completed
         if (data.status === 'Completed' && !data.end_time) {
-            data.end_time = new Date();
+            data.end_time = new Date().toISOString().slice(0, 19).replace('T', ' ');
         }
 
         const affectedRows = await Batch.update(req.params.id, data);

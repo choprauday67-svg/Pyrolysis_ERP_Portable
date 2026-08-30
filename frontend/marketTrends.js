@@ -1936,13 +1936,21 @@ class MarketTrendsViewer {
     }
 }
 
-// Initialize on DOM ready
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
+// Initialize on DOM ready only when authenticated
+const initMarketTrends = () => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    try {
         const viewer = new MarketTrendsViewer();
-        viewer.init().catch(err => console.error('Failed to init market trends viewer:', err));
-    });
+        viewer.init().catch(err => console.warn('Market trends init deferred:', err));
+    } catch (e) {
+        console.warn('Market trends init deferred:', e);
+    }
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initMarketTrends);
 } else {
-    const viewer = new MarketTrendsViewer();
-    viewer.init().catch(err => console.error('Failed to init market trends viewer:', err));
+    initMarketTrends();
 }
+

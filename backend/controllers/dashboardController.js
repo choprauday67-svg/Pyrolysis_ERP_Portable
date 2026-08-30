@@ -206,7 +206,7 @@ exports.getProductionKPIs = async (req, res) => {
         COALESCE(SUM(gas_output),    0) as gas,
         COALESCE(SUM(input_tyres),   0) as tyres,
         COUNT(*)                         as batches
-      FROM batches WHERE status = 'Completed' AND date = date('now')
+      FROM batches WHERE (substr(date, 1, 10) = date('now') OR substr(date, 1, 10) = date('now', 'localtime'))
     `);
 
     // This month's production

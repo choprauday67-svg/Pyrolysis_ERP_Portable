@@ -4,14 +4,16 @@ const { getInventories, getInventory, createInventory, updateInventory, deleteIn
 const { protect, admin, authorize } = require('../middleware/auth');
 
 router.route('/')
-    .get(protect, getInventories)
-    .post(protect, authorize('Admin', 'Worker'), createInventory);
+    .get(protect, authorize('Production Employee', 'Accountant'), getInventories)
+    .post(protect, authorize('Production Employee'), createInventory);
 
-router.get('/summary', protect, getInventorySummary);
+router.get('/summary', protect, authorize('Production Employee', 'Accountant'), getInventorySummary);
 
 router.route('/:id')
-    .get(protect, getInventory)
-    .put(protect, authorize('Admin', 'Worker'), updateInventory)
+    .get(protect, authorize('Production Employee', 'Accountant'), getInventory)
+    .put(protect, authorize('Production Employee'), updateInventory)
     .delete(protect, admin, deleteInventory);
 
+
 module.exports = router;
+

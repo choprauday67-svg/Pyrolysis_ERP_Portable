@@ -27,12 +27,21 @@
     </header>
     <main>
       <div id="flash-container"></div>
-      <div class="page-header">
+      <div class="page-header" style="margin-bottom:14px;">
         <div>
-          <h1>Download Reports</h1>
-          <p>Export daily production, monthly profit and GST sales reports.</p>
+          <h1>Production &amp; Plant Operations</h1>
+          <p>Download reports, record factory batches, log tyre intake, and track product dispatches.</p>
         </div>
       </div>
+
+      <!-- Persistent Operations Subnav Bar -->
+      <nav id="operations-subnav" style="display: flex; gap: 8px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.85); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 18px; position: sticky; top: 72px; z-index: 90; backdrop-filter: blur(10px);">
+        <a href="#production-logs" class="ops-nav-link active" style="padding: 6px 14px; border-radius: 6px; text-decoration: none; color: #fff; font-size: 0.82rem; font-weight: 600; background: rgba(59,130,246,0.25); border: 1px solid rgba(59,130,246,0.4); display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s;">📊 Reports</a>
+        <a href="#factory-logs" class="ops-nav-link" style="padding: 6px 14px; border-radius: 6px; text-decoration: none; color: #94a3b8; font-size: 0.82rem; font-weight: 600; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s;">🏭 Factory Logs</a>
+        <a href="#tyre-stock" class="ops-nav-link" style="padding: 6px 14px; border-radius: 6px; text-decoration: none; color: #94a3b8; font-size: 0.82rem; font-weight: 600; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s;">📦 Tyre Stock</a>
+        <a href="#sale-records" class="ops-nav-link" style="padding: 6px 14px; border-radius: 6px; text-decoration: none; color: #94a3b8; font-size: 0.82rem; font-weight: 600; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s;">🚚 Sale Tyre Records</a>
+        <a href="#expenses" class="ops-nav-link financial-card" style="padding: 6px 14px; border-radius: 6px; text-decoration: none; color: #94a3b8; font-size: 0.82rem; font-weight: 600; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s;">💸 Expenses</a>
+      </nav>
 
       <!-- Quick Summary -->
       <div class="card">
@@ -46,7 +55,7 @@
       </div>
 
       <!-- Daily Production Report -->
-      <div class="card report-card">
+      <div class="card report-card" id="production-logs">
         <h2>Daily Production Report</h2>
         <div class="grid grid-2">
           <div>
@@ -63,8 +72,150 @@
         <div id="daily-preview"></div>
       </div>
 
-      <!-- Monthly Profit Report -->
-      <div class="card report-card">
+      <!-- Factory Logs & Batch Operations -->
+      <div class="card report-card" id="factory-logs">
+        <h2>🏭 Factory Logs & Operational Batch Entry</h2>
+        <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:14px;">Record new pyrolysis plant batches, tyre consumption, and yield metrics.</p>
+        <form id="factory-batch-form" style="background:rgba(0,0,0,0.2);padding:16px;border-radius:8px;border:1px solid var(--border);margin-bottom:16px;">
+          <div class="grid grid-3" style="gap:10px;margin-bottom:10px;">
+            <div>
+              <label for="fb-batch-no" style="font-size:0.8rem;">Batch Number</label>
+              <input id="fb-batch-no" type="text" placeholder="e.g. BATCH-2026-015" required />
+            </div>
+            <div>
+              <label for="fb-date" style="font-size:0.8rem;">Date</label>
+              <input id="fb-date" type="date" required />
+            </div>
+            <div>
+              <label for="fb-input-tyres" style="font-size:0.8rem;">Tyres Input (kg)</label>
+              <input id="fb-input-tyres" type="number" min="1" step="1" placeholder="e.g. 10000" required />
+            </div>
+          </div>
+          <div class="grid grid-4" style="gap:10px;margin-bottom:12px;">
+            <div>
+              <label for="fb-oil" style="font-size:0.8rem;">Oil Output (L)</label>
+              <input id="fb-oil" type="number" min="0" step="0.1" placeholder="e.g. 4200" />
+            </div>
+            <div>
+              <label for="fb-carbon" style="font-size:0.8rem;">Carbon Black (kg)</label>
+              <input id="fb-carbon" type="number" min="0" step="0.1" placeholder="e.g. 3200" />
+            </div>
+            <div>
+              <label for="fb-steel" style="font-size:0.8rem;">Steel Output (kg)</label>
+              <input id="fb-steel" type="number" min="0" step="0.1" placeholder="e.g. 1200" />
+            </div>
+            <div>
+              <label for="fb-status" style="font-size:0.8rem;">Status</label>
+              <select id="fb-status" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);color:#fff;border-radius:6px;">
+                <option value="Completed">Completed</option>
+                <option value="In-Progress">In-Progress</option>
+                <option value="Planned">Planned</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" id="fb-submit-btn" style="padding:10px 18px;background:var(--accent,#3b82f6);color:#fff;font-weight:600;border:none;border-radius:6px;cursor:pointer;">
+            ➕ Submit Factory Log Entry
+          </button>
+        </form>
+      </div>
+
+      <!-- Tyre Stock & Material Intake -->
+      <div class="card report-card" id="tyre-stock">
+        <h2>📦 Tyre Stock & Material Intake</h2>
+        <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:14px;">Log incoming raw tyres, shredded rubber, or plant intake material.</p>
+        <form id="tyre-intake-form" style="background:rgba(0,0,0,0.2);padding:16px;border-radius:8px;border:1px solid var(--border);margin-bottom:16px;">
+          <div class="grid grid-3" style="gap:10px;margin-bottom:12px;">
+            <div>
+              <label for="ti-type" style="font-size:0.8rem;">Material Type</label>
+              <input id="ti-type" type="text" value="Tyres" required />
+            </div>
+            <div>
+              <label for="ti-weight" style="font-size:0.8rem;">Weight Received (kg)</label>
+              <input id="ti-weight" type="number" min="1" step="1" placeholder="e.g. 5000" required />
+            </div>
+            <div>
+              <label for="ti-date" style="font-size:0.8rem;">Receipt Date</label>
+              <input id="ti-date" type="date" required />
+            </div>
+          </div>
+          <button type="submit" id="ti-submit-btn" style="padding:10px 18px;background:var(--accent,#3b82f6);color:#fff;font-weight:600;border:none;border-radius:6px;cursor:pointer;">
+            ➕ Record Tyre Intake
+          </button>
+        </form>
+      </div>
+
+      <!-- Sale Tyre Records / Product Dispatch (Operational) -->
+      <div class="card report-card" id="sale-records">
+        <h2>🚚 Sale Tyre Records & Dispatch Tracking</h2>
+        <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:14px;">Record physical product dispatch and tyre sales (operational tracking only).</p>
+        <form id="sale-dispatch-form" style="background:rgba(0,0,0,0.2);padding:16px;border-radius:8px;border:1px solid var(--border);margin-bottom:16px;">
+          <div class="grid grid-4" style="gap:10px;margin-bottom:12px;">
+            <div>
+              <label for="sd-product" style="font-size:0.8rem;">Product Type</label>
+              <select id="sd-product" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);color:#fff;border-radius:6px;">
+                <option value="Oil">Oil (L)</option>
+                <option value="Carbon Black">Carbon Black (kg)</option>
+                <option value="Steel">Steel (kg)</option>
+                <option value="Tyres">Whole/Shredded Tyres</option>
+              </select>
+            </div>
+            <div>
+              <label for="sd-qty" style="font-size:0.8rem;">Quantity</label>
+              <input id="sd-qty" type="number" min="1" step="1" placeholder="e.g. 1000" required />
+            </div>
+            <div>
+              <label for="sd-buyer" style="font-size:0.8rem;">Buyer / Destination</label>
+              <input id="sd-buyer" type="text" placeholder="e.g. Local Rubber Works" required />
+            </div>
+            <div>
+              <label for="sd-date" style="font-size:0.8rem;">Dispatch Date</label>
+              <input id="sd-date" type="date" required />
+            </div>
+          </div>
+          <button type="submit" id="sd-submit-btn" style="padding:10px 18px;background:var(--accent,#3b82f6);color:#fff;font-weight:600;border:none;border-radius:6px;cursor:pointer;">
+            ➕ Record Dispatch Entry
+          </button>
+        </form>
+      </div>
+
+      <!-- Expenses & Operational Cost Logs (Accountant & Admin Only) -->
+      <div class="card report-card financial-card" id="expenses">
+        <h2>💸 Plant Expenses & Operational Costs</h2>
+        <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:14px;">Record plant electricity, maintenance, logistics, and operational expenditure.</p>
+        <form id="expense-form" style="background:rgba(0,0,0,0.2);padding:16px;border-radius:8px;border:1px solid var(--border);margin-bottom:16px;">
+          <div class="grid grid-4" style="gap:10px;margin-bottom:12px;">
+            <div>
+              <label for="exp-type" style="font-size:0.8rem;">Expense Category</label>
+              <select id="exp-type" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);color:#fff;border-radius:6px;">
+                <option value="Electricity">Electricity</option>
+                <option value="Maintenance">Plant Maintenance</option>
+                <option value="Labor">Labor & Wages</option>
+                <option value="Fuel">Fuel & Logistics</option>
+                <option value="Consumables">Consumables & Spares</option>
+                <option value="Other">Other Operational Cost</option>
+              </select>
+            </div>
+            <div>
+              <label for="exp-amount" style="font-size:0.8rem;">Amount (₹)</label>
+              <input id="exp-amount" type="number" min="0.01" step="0.01" placeholder="e.g. 25000" required />
+            </div>
+            <div>
+              <label for="exp-date" style="font-size:0.8rem;">Expense Date</label>
+              <input id="exp-date" type="date" required />
+            </div>
+            <div>
+              <label for="exp-desc" style="font-size:0.8rem;">Notes / Description</label>
+              <input id="exp-desc" type="text" placeholder="e.g. Monthly transformer servicing" />
+            </div>
+          </div>
+          <button type="submit" id="exp-submit-btn" style="padding:10px 18px;background:var(--accent,#3b82f6);color:#fff;font-weight:600;border:none;border-radius:6px;cursor:pointer;">
+            ➕ Record Expense Entry
+          </button>
+        </form>
+      </div>
+
+      <!-- Monthly Profit Report (Accountant & Admin Only) -->
+      <div class="card report-card financial-card">
         <h2>Monthly Profit Report</h2>
         <div class="grid grid-2">
           <div>
@@ -81,8 +232,8 @@
         <div id="monthly-preview"></div>
       </div>
 
-      <!-- GST Sales Report -->
-      <div class="card report-card">
+      <!-- GST Sales Report (Accountant & Admin Only) -->
+      <div class="card report-card financial-card">
         <h2>GST Sales Report</h2>
         <div class="grid grid-2">
           <div>
@@ -103,10 +254,46 @@
     </main>
 
     <script src="/biz-modules.js"></script>
+
     <script>
+      if (!window.bizHelpers.enforcePageAuth(['Admin', 'Accountant', 'Production Employee'])) {
+        // Redirect handled by enforcePageAuth
+      }
+
       window.bizHelpers.buildNav();
 
+      const userRole = window.bizHelpers.getUserRole();
+      const isProduction = userRole === 'Production Employee';
+
+      if (isProduction) {
+        // Hide financial report cards for Production Employee
+        document.querySelectorAll('.financial-card').forEach(card => {
+          card.style.display = 'none';
+        });
+        const revStat = document.getElementById('st-rev')?.parentElement;
+        const profStat = document.getElementById('st-profit')?.parentElement;
+        const gstStat = document.getElementById('st-gst')?.parentElement;
+        if (revStat) revStat.style.display = 'none';
+        if (profStat) profStat.style.display = 'none';
+        if (gstStat) gstStat.style.display = 'none';
+      }
+
+
+      // Operations subnav active state handler
+      const updateSubnavActive = () => {
+        const hash = window.location.hash || '#production-logs';
+        document.querySelectorAll('.ops-nav-link').forEach(link => {
+          const isActive = link.getAttribute('href') === hash;
+          link.style.background = isActive ? 'rgba(59,130,246,0.25)' : 'rgba(255,255,255,0.05)';
+          link.style.borderColor = isActive ? 'rgba(59,130,246,0.4)' : 'rgba(255,255,255,0.08)';
+          link.style.color = isActive ? '#fff' : '#94a3b8';
+        });
+      };
+      window.addEventListener('hashchange', updateSubnavActive);
+      updateSubnavActive();
+
       const now = new Date();
+
       const todayStr   = now.toISOString().slice(0, 10);
       const monthStr   = now.toISOString().slice(0, 7);
       const monthStart = `${monthStr}-01`;
@@ -140,19 +327,24 @@
       // ── Quick summary ──────────────────────────────────────────────────────
       const refreshSummary = async () => {
         try {
-          const daily   = await window.bizHelpers.apiRequest(`/api/reports/daily-production?date=${todayStr}`);
-          const monthly = await window.bizHelpers.apiRequest(`/api/reports/monthly-profit?month=${monthStr}`);
-          const gst     = await window.bizHelpers.apiRequest(`/api/reports/gst-sales?from=${monthStart}&to=${todayStr}`);
-          document.getElementById('st-daily').textContent  = daily.report.length + ' batches';
-          document.getElementById('st-rev').textContent    = fmt(monthly.revenue);
-          document.getElementById('st-profit').textContent = fmt(monthly.profit);
-          document.getElementById('st-gst').textContent    = gst.report.length + ' invoices';
+          const daily = await window.bizHelpers.apiRequest(`/api/reports/daily-production?date=${todayStr}`);
+          document.getElementById('st-daily').textContent = (daily.report || []).length + ' batches';
+
+          if (!isProduction) {
+            const monthly = await window.bizHelpers.apiRequest(`/api/reports/monthly-profit?month=${monthStr}`);
+            const gst     = await window.bizHelpers.apiRequest(`/api/reports/gst-sales?from=${monthStart}&to=${todayStr}`);
+            document.getElementById('st-rev').textContent    = fmt(monthly.revenue);
+            document.getElementById('st-profit').textContent = fmt(monthly.profit);
+            document.getElementById('st-gst').textContent    = (gst.report || []).length + ' invoices';
+          }
         } catch (e) {
           ['st-daily','st-rev','st-profit','st-gst'].forEach(id => {
-            document.getElementById(id).textContent = '–';
+            const el = document.getElementById(id);
+            if (el) el.textContent = '–';
           });
         }
       };
+
 
       // ── Daily preview ──────────────────────────────────────────────────────
       document.getElementById('preview-daily').addEventListener('click', async function() {
@@ -241,7 +433,142 @@
         await download(`/api/reports/gst-sales/export/pdf?from=${from}&to=${to}`, this);
       });
 
+      // ── Factory Batch Form Submit ──────────────────────────────────────────
+      document.getElementById('fb-date').value = todayStr;
+      document.getElementById('factory-batch-form')?.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const batch_number = document.getElementById('fb-batch-no').value.trim();
+        const date = document.getElementById('fb-date').value;
+        const input_tyres = parseFloat(document.getElementById('fb-input-tyres').value);
+        const oil_output = parseFloat(document.getElementById('fb-oil').value) || 0;
+        const carbon_output = parseFloat(document.getElementById('fb-carbon').value) || 0;
+        const steel_output = parseFloat(document.getElementById('fb-steel').value) || 0;
+        const status = document.getElementById('fb-status').value;
+
+        const btn = document.getElementById('fb-submit-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+          await window.bizHelpers.apiRequest('/api/batches', {
+            method: 'POST',
+            body: {
+              batch_number,
+              date,
+              input_tyres,
+              oil_output,
+              carbon_output,
+              steel_output,
+              status
+            }
+          });
+          window.bizHelpers.createFlash(`Batch ${batch_number} logged successfully!`, 'success');
+          document.getElementById('fb-batch-no').value = '';
+          document.getElementById('fb-input-tyres').value = '';
+          document.getElementById('fb-oil').value = '';
+          document.getElementById('fb-carbon').value = '';
+          document.getElementById('fb-steel').value = '';
+          refreshSummary();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message || 'Failed to log batch', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '➕ Submit Factory Log Entry';
+        }
+      });
+
+      // ── Tyre Intake Form Submit ─────────────────────────────────────────────
+      document.getElementById('ti-date').value = todayStr;
+      document.getElementById('tyre-intake-form')?.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const type = document.getElementById('ti-type').value.trim();
+        const weight = parseFloat(document.getElementById('ti-weight').value);
+        const date = document.getElementById('ti-date').value;
+        const btn = document.getElementById('ti-submit-btn');
+
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+          await window.bizHelpers.apiRequest('/api/inventory', {
+            method: 'POST',
+            body: { type, weight, date }
+          });
+          window.bizHelpers.createFlash(`Recorded ${weight} kg ${type} intake!`, 'success');
+          document.getElementById('ti-weight').value = '';
+          refreshSummary();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message || 'Failed to record intake', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '➕ Record Tyre Intake';
+        }
+      });
+
+      // ── Sale Dispatch Form Submit (Operational) ─────────────────────────────
+      document.getElementById('sd-date').value = todayStr;
+      document.getElementById('sale-dispatch-form')?.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const product_type = document.getElementById('sd-product').value;
+        const quantity = parseFloat(document.getElementById('sd-qty').value);
+        const buyer = document.getElementById('sd-buyer').value.trim();
+        const date = document.getElementById('sd-date').value;
+        const btn = document.getElementById('sd-submit-btn');
+
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+          await window.bizHelpers.apiRequest('/api/sales', {
+            method: 'POST',
+            body: { product_type, quantity, buyer, date }
+          });
+          window.bizHelpers.createFlash(`Recorded dispatch of ${quantity} units ${product_type} to ${buyer}!`, 'success');
+          document.getElementById('sd-qty').value = '';
+          document.getElementById('sd-buyer').value = '';
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message || 'Failed to record dispatch', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🚚 Record Sale Tyre Dispatch';
+        }
+      });
+
+      // ── Expense Form Submit (Admin & Accountant) ───────────────────────────
+      document.getElementById('exp-date').value = todayStr;
+      document.getElementById('expense-form')?.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const type = document.getElementById('exp-type').value;
+        const amount = parseFloat(document.getElementById('exp-amount').value);
+        const date = document.getElementById('exp-date').value;
+        const description = document.getElementById('exp-desc').value.trim();
+        const btn = document.getElementById('exp-submit-btn');
+
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+          await window.bizHelpers.apiRequest('/api/expenses', {
+            method: 'POST',
+            body: { type, amount, date, description }
+          });
+          window.bizHelpers.createFlash(`Recorded ₹${amount.toLocaleString('en-IN')} ${type} expense!`, 'success');
+          document.getElementById('exp-amount').value = '';
+          document.getElementById('exp-desc').value = '';
+          refreshSummary();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message || 'Failed to record expense', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '➕ Record Expense Entry';
+        }
+      });
+
       refreshSummary();
+      // Auto-preview daily production on load
+      document.getElementById('preview-daily')?.click();
     </script>
   </body>
 </html>
+
+

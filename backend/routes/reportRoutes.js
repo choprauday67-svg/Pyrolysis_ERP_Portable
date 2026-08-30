@@ -10,16 +10,19 @@ const {
   exportMonthlyProfitExcel,
   exportGstSalesPdf
 } = require('../controllers/reportController');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
 
-router.get('/daily-production', protect, getDailyProductionReport);
-router.get('/monthly-profit', protect, getMonthlyProfitReport);
-router.get('/product-revenue', protect, getProductRevenueReport);
-router.get('/expenses', protect, getExpenseReport);
-router.get('/gst-sales', protect, getGstSalesReport);
+router.get('/daily-production', protect, authorize('Production Employee', 'Accountant'), getDailyProductionReport);
+router.get('/daily-production/export/csv', protect, authorize('Production Employee', 'Accountant'), exportDailyProductionCsv);
 
-router.get('/daily-production/export/csv', protect, exportDailyProductionCsv);
-router.get('/monthly-profit/export/excel', protect, exportMonthlyProfitExcel);
-router.get('/gst-sales/export/pdf', protect, exportGstSalesPdf);
+router.get('/monthly-profit', protect, authorize('Accountant'), getMonthlyProfitReport);
+router.get('/product-revenue', protect, authorize('Accountant'), getProductRevenueReport);
+router.get('/expenses', protect, authorize('Accountant'), getExpenseReport);
+router.get('/gst-sales', protect, authorize('Accountant'), getGstSalesReport);
+
+router.get('/monthly-profit/export/excel', protect, authorize('Accountant'), exportMonthlyProfitExcel);
+router.get('/gst-sales/export/pdf', protect, authorize('Accountant'), exportGstSalesPdf);
 
 module.exports = router;
+
+

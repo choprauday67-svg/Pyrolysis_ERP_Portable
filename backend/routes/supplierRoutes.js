@@ -7,11 +7,13 @@ const {
   updateSupplier,
   deleteSupplier
 } = require('../controllers/supplierController');
-const { protect, admin } = require('../middleware/auth');
+const { protect, admin, authorize } = require('../middleware/auth');
 
-router.get('/', getSuppliers);
-router.post('/', createSupplier);
+router.get('/', protect, authorize('Accountant'), getSuppliers);
+router.post('/', protect, authorize('Accountant'), createSupplier);
 router.put('/:id', protect, admin, updateSupplier);
 router.delete('/:id', protect, admin, deleteSupplier);
 
+
 module.exports = router;
+

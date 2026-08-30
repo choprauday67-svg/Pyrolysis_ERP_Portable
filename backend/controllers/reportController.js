@@ -123,23 +123,48 @@ exports.getGstSalesReport = async (req, res) => {
 exports.exportDailyProductionCsv = async (req, res) => {
   try {
     const dateFilter = parseDateInput(req.query.date) || new Date().toISOString().slice(0, 10);
-    const [rows] = await db.execute('SELECT * FROM batches WHERE date(date) = ? ORDER BY date DESC', [dateFilter]);
+    const [rows] = await db.execute(
+      'SELECT * FROM batches WHERE (date(date) = ? OR substr(date, 1, 10) = ?) ORDER BY date DESC',
+      [dateFilter, dateFilter]
+    );
 
-    const header = ['Batch', 'Input Tyres', 'Oil Output', 'Carbon Output', 'Steel Output', 'Gas Output', 'Status', 'Date'];
-    const csvData = [header.join(',')].concat(rows.map((row) => [
-      row.batch_number,
-      row.input_tyres,
-      row.oil_output,
-      row.carbon_output,
-      row.steel_output,
-      row.gas_output,
-      row.status,
-      row.date
-    ].map(String).join(',')));
+    const escapeCsv = (val) => {
+      if (val === null || val === undefined) return '';
+      const str = String(val);
+      if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
 
-    res.setHeader('Content-Type', 'text/csv');
+    const header = [
+      'Batch Number',
+      'Input Tyres (kg)',
+      'Oil Output (L)',
+      'Carbon Output (kg)',
+      'Steel Output (kg)',
+      'Gas Output (L)',
+      'Status',
+      'Date'
+    ];
+
+    const csvLines = [header.map(escapeCsv).join(',')];
+    rows.forEach(row => {
+      csvLines.push([
+        escapeCsv(row.batch_number),
+        row.input_tyres != null ? Number(row.input_tyres) : 0,
+        row.oil_output != null ? Number(row.oil_output) : 0,
+        row.carbon_output != null ? Number(row.carbon_output) : 0,
+        row.steel_output != null ? Number(row.steel_output) : 0,
+        row.gas_output != null ? Number(row.gas_output) : 0,
+        escapeCsv(row.status || 'Planned'),
+        escapeCsv(row.date ? String(row.date).slice(0, 10) : dateFilter)
+      ].join(','));
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="daily_production_${dateFilter}.csv"`);
-    res.send(csvData.join('\n'));
+    res.send(csvLines.join('\r\n'));
   } catch (err) {
     console.error('Export daily production CSV error:', err);
     res.status(500).json({ success: false, message: 'Unable to export daily production CSV' });

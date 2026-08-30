@@ -61,6 +61,11 @@
     </main>
     <script src="/biz-modules.js"></script>
     <script>
+      if (!window.bizHelpers.enforcePageAuth(['Admin', 'Accountant'])) {
+        // Redirect handled by enforcePageAuth
+
+      }
+
       const nameInput = document.getElementById('cust-name');
       const gstInput = document.getElementById('cust-gst');
       const phoneInput = document.getElementById('cust-phone');
@@ -73,6 +78,8 @@
       
       let editingCustomerId = null;
       let allCustomers = [];
+      const userRole = window.bizHelpers.getUserRole();
+      const isAdmin = userRole === 'Admin';
 
       window.bizHelpers.buildNav();
 
@@ -98,12 +105,13 @@
             <td>
               <div class="btn-row">
                 <button class="secondary small" data-action="edit" data-id="${customer.id}">Edit</button>
-                <button class="danger small" data-action="drop" data-id="${customer.id}">Delete</button>
+                ${isAdmin ? `<button class="danger small" data-action="drop" data-id="${customer.id}">Delete</button>` : ''}
               </div>
             </td>
           </tr>
         `).join('');
       };
+
 
       const loadCustomers = async () => {
         customerList.innerHTML = '<tr class="loading-row"><td colspan="5">Loading customers...</td></tr>';

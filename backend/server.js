@@ -13,14 +13,15 @@ const app = express();
 // ✅ CORS CONFIG
 app.use(cors({
     origin: true, // Allow all origins for portable version
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true
 }));
 
-// ✅ BODY PARSER
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// ✅ BODY PARSER WITH LIMITS
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ✅ SERVE STATIC FILES (FRONTEND)
 const staticRoot = path.join(__dirname, '../frontend');
@@ -43,8 +44,10 @@ app.use('/api/customers', require('./routes/customerRoutes'));
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
+app.use('/api/users', require('./routes/userRoutes'));
 
 // ✅ HEALTH CHECK
+
 app.get('/api/health', (req, res) => res.json({ status: 'OK', routes: 'ACTIVE', db: 'SQLite' }));
 
 // ✅ Explicit marketTrends.js route to ensure static file is served
@@ -70,12 +73,20 @@ app.get(/^\/(?!api\/|marketTrends\.js$|assets\/).*$/, (req, res) => {
 
 // ✅ GLOBAL ERROR HANDLER
 app.use((err, req, res, next) => {
-    console.error("🔥 ERROR:", err.stack);
-    res.status(500).json({
+    console.error("🔥 ERROR:", err.message || err);
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({
+            success: false,
+            message: 'Malformed JSON payload'
+        });
+    }
+    const statusCode = err.status || err.statusCode || 500;
+    res.status(statusCode).json({
         success: false,
         message: err.message || 'Internal Server Error'
     });
 });
+
 
 // ✅ SQLite Schema Migration — non-destructive, only adds missing tables/columns
 function ensureSchema() {
@@ -172,23 +183,92 @@ function ensureSchema() {
         console.log('✅ Seeded commodity_prices with base prices');
     }
 
-    // ── Seed default settings if missing ─────────────────────────────────────
-    const settingsCount = rawDb.prepare('SELECT COUNT(*) AS n FROM settings').get();
-    if (settingsCount.n === 0) {
-        const insertSetting = rawDb.prepare('INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES (?, ?)');
-        [
-            ['TYRE_LIMIT', '1000'],
-            ['OIL_LIMIT', '500'],
-            ['CARBON_LIMIT', '500'],
-            ['OIL_PRICE', '45.00'],
-            ['CARBON_PRICE', '35.00'],
-            ['STEEL_PRICE', '30.00'],
-        ].forEach(([k, v]) => insertSetting.run(k, v));
-        console.log('✅ Seeded default settings');
+    // ── Migrate and normalize users table schema & roles ──────────────────
+    try {
+        const userTableSql = rawDb.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
+        if (userTableSql && userTableSql.sql && (!userTableSql.sql.includes('Production Employee') || !userTableSql.sql.includes('Accountant'))) {
+            rawDb.exec('PRAGMA foreign_keys=OFF;');
+            rawDb.exec(`
+                CREATE TABLE users_migrated (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    email TEXT UNIQUE NOT NULL,
+                    password TEXT NOT NULL,
+                    role TEXT DEFAULT 'Buyer' CHECK (role IN ('Admin', 'Production Employee', 'Accountant', 'Buyer', 'Employee', 'Worker', 'Customer')),
+                    is_active INTEGER DEFAULT 1,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO users_migrated (id, name, email, password, role, is_active, created_at, updated_at)
+                SELECT id, name, email, password,
+                  CASE 
+                    WHEN role = 'Worker' OR role = 'Employee' THEN 'Production Employee'
+                    WHEN role = 'Customer' THEN 'Buyer'
+                    ELSE role
+                  END,
+                  COALESCE(is_active, 1),
+                  created_at, updated_at
+                FROM users;
+                DROP TABLE users;
+                ALTER TABLE users_migrated RENAME TO users;
+                PRAGMA foreign_keys=ON;
+            `);
+            console.log('✅ Migrated users table schema for 4 plant RBAC roles');
+        } else {
+            rawDb.prepare("UPDATE users SET role = 'Production Employee' WHERE role = 'Employee' OR role = 'Worker'").run();
+            rawDb.prepare("UPDATE users SET role = 'Buyer' WHERE role = 'Customer'").run();
+        }
+
+        // Ensure is_active column exists
+        const userColumns = rawDb.prepare("PRAGMA table_info(users)").all();
+        const hasIsActive = userColumns.some(c => c.name === 'is_active');
+        if (!hasIsActive) {
+            rawDb.prepare("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1").run();
+            console.log('✅ Added is_active column to users table');
+        }
+
+        // Ensure standard role seed users exist
+        const bcrypt = require('bcryptjs');
+        const defaultUsers = [
+            ['Admin User', 'admin@pyrolysis.com', 'admin123', 'Admin'],
+            ['Plant Operator', 'employee@pyrolysis.com', 'employee123', 'Production Employee'],
+            ['Senior Accountant', 'accountant@pyrolysis.com', 'accountant123', 'Accountant'],
+            ['Key Buyer', 'buyer@pyrolysis.com', 'buyer123', 'Buyer']
+        ];
+
+        for (const [name, email, pass, role] of defaultUsers) {
+            const existingU = rawDb.prepare("SELECT id, role FROM users WHERE LOWER(TRIM(email)) = ?").get(email.toLowerCase());
+            if (!existingU) {
+                const hashed = bcrypt.hashSync(pass, 10);
+                rawDb.prepare("INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)").run(name, email, hashed, role);
+                console.log(`✅ Created default ${role} account (${email} / ${pass})`);
+            } else if (existingU.role !== role) {
+                rawDb.prepare("UPDATE users SET role = ?, is_active = 1 WHERE id = ?").run(role, existingU.id);
+            }
+        }
+
+
+
+        // Sync authoritative Harit Mangal Industries firm settings
+        const companySetting = rawDb.prepare("SELECT setting_value FROM settings WHERE setting_key = 'COMPANY_NAME'").get();
+        if (!companySetting || companySetting.setting_value.includes('PyroTech')) {
+            rawDb.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('COMPANY_NAME', 'Harit Mangal Industries')").run();
+            rawDb.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('COMPANY_ADDRESS', 'Antri, Gwalior, Madhya Pradesh - 474006, India')").run();
+            rawDb.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('COMPANY_PHONE', '9926308444')").run();
+            rawDb.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('COMPANY_GST', '23AAACH7400M1ZZ')").run();
+            console.log('✅ Synchronized Harit Mangal Industries firm settings in database');
+        }
+    } catch (err) {
+        console.warn('User role migration note:', err.message);
     }
+
+
 
     console.log('✅ SQLite schema migration complete');
 }
+
+
+
 
 const PORT = process.env.PORT || 5000;
 let server;

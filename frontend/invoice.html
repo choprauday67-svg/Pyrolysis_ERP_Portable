@@ -167,12 +167,20 @@
 
     <script src="/biz-modules.js"></script>
     <script>
+      if (!window.bizHelpers.enforcePageAuth(['Admin', 'Accountant'])) {
+        // Redirect handled by enforcePageAuth
+
+      }
+
       window.bizHelpers.buildNav();
 
       // ── State ──────────────────────────────────────────────────────────────
       const itemsState = [];
       let gstMode = 'intra'; // 'intra' | 'inter'
       let allInvoices = [];
+      const userRole = window.bizHelpers.getUserRole();
+      const isAdmin = userRole === 'Admin';
+
 
       // ── DOM refs ───────────────────────────────────────────────────────────
       const selectedCustomer = document.getElementById('customer-select');
@@ -361,11 +369,12 @@
             <td>
               <div class="btn-row">
                 <button class="secondary small" data-pdf="${inv.id}" data-num="${inv.invoice_number}">📄 PDF</button>
-                <button class="danger small" data-delete="${inv.id}" data-num="${inv.invoice_number}">🗑</button>
+                ${isAdmin ? `<button class="danger small" data-delete="${inv.id}" data-num="${inv.invoice_number}">🗑</button>` : ''}
               </div>
             </td>
           </tr>
         `).join('');
+
 
         // Bind delete buttons
         invoiceHistory.querySelectorAll('[data-delete]').forEach(btn => {

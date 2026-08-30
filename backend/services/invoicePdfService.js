@@ -1,21 +1,58 @@
 'use strict';
 
-const fs = require('fs');
+/**
+ * invoicePdfService.js — Professional GST Tax Invoice PDF Generator using PDFMake
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Generates GST-compliant, modern, industrial-grade Tax Invoices for
+ * Indian manufacturing & ERP environments with dynamic payment details.
+ */
+
 const path = require('path');
-const chromium = require("@sparticuz/chromium");
-const puppeteer = require("puppeteer-core");
+const pdfmake = require('pdfmake');
+const Settings = require('../models/settingsModel');
 
-// ─── Numeric helpers ────────────────────────────────────────────────────────
+// ─── Font Configuration ──────────────────────────────────────────────────────
+const fontsDir = path.join(__dirname, '..', 'node_modules', 'pdfmake', 'fonts', 'Roboto');
 
+pdfmake.setFonts({
+  Roboto: {
+    normal: path.join(fontsDir, 'Roboto-Regular.ttf'),
+    bold: path.join(fontsDir, 'Roboto-Medium.ttf'),
+    italics: path.join(fontsDir, 'Roboto-Italic.ttf'),
+    bolditalics: path.join(fontsDir, 'Roboto-MediumItalic.ttf')
+  }
+});
+pdfmake.setUrlAccessPolicy(() => false);
+pdfmake.setLocalAccessPolicy(() => true);
+
+// ─── Numeric & Formatting Helpers ────────────────────────────────────────────
 const safeNumber = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const round2 = (v) => Math.round((safeNumber(v) + Number.EPSILON) * 100) / 100;
+const fmtCur = (v) => `₹ ${safeNumber(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-// ─── Normalise a single line-item ───────────────────────────────────────────
+// ─── Number to Indian Words Helper ───────────────────────────────────────────
+const numberToWords = (num) => {
+  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
+  const rounded = safeNumber(num).toFixed(2);
+  const n = ('000000000' + rounded).substr(-12).match(/^(\d{2})(\d{2})(\d{2})(\d{1})(\d{2})\.(\d{2})$/);
+  if (!n) return 'Zero Rupees Only';
+  let str = '';
+  str += (Number(n[1]) !== 0) ? (a[Number(n[1])] || b[n[1][0]] + ' ' + a[n[1][1]]) + 'Crore ' : '';
+  str += (Number(n[2]) !== 0) ? (a[Number(n[2])] || b[n[2][0]] + ' ' + a[n[2][1]]) + 'Lakh ' : '';
+  str += (Number(n[3]) !== 0) ? (a[Number(n[3])] || b[n[3][0]] + ' ' + a[n[3][1]]) + 'Thousand ' : '';
+  str += (Number(n[4]) !== 0) ? (a[Number(n[4])] || b[n[4][0]] + ' ' + a[n[4][1]]) + 'Hundred ' : '';
+  str += (Number(n[5]) !== 0) ? ((str !== '') ? 'and ' : '') + (a[Number(n[5])] || b[n[5][0]] + ' ' + a[n[5][1]]) + 'Rupees ' : (str ? 'Rupees ' : '');
+  str += (Number(n[6]) !== 0) ? ((str !== '') ? 'and ' : '') + (a[Number(n[6])] || b[n[6][0]] + ' ' + a[n[6][1]]) + 'Paise ' : '';
+  return (str.trim() ? str.trim() + ' Only' : 'Zero Rupees Only');
+};
+
+// ─── Normalize a Single Line-Item ────────────────────────────────────────────
 const normalizeItem = (item) => {
   const quantity = safeNumber(item.quantity);
   const rate = safeNumber(item.rate);
-  const taxable = round2(safeNumber(item.taxable_amount) || quantity * rate);
+  const taxable = round2(safeNumber(item.taxable_amount) || (quantity * rate));
   let cgst = round2(safeNumber(item.cgst));
   let sgst = round2(safeNumber(item.sgst));
   let igst = round2(safeNumber(item.igst));
@@ -36,8 +73,8 @@ const normalizeItem = (item) => {
 
   return {
     product_description: item.product_description || '-',
-    hsn_code: item.hsn_code || '-',
-    unit: item.unit || '-',
+    hsn_code: item.hsn_code || '3811',
+    unit: item.unit || 'MT',
     tax_percent: taxPercent || 18,
     quantity,
     rate,
@@ -49,8 +86,7 @@ const normalizeItem = (item) => {
   };
 };
 
-// ─── Compute invoice-level totals from items ────────────────────────────────
-
+// ─── Compute Invoice-Level Totals ────────────────────────────────────────────
 const computeTotals = (items) => {
   const acc = { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
   for (const it of items) {
@@ -70,14 +106,31 @@ const computeTotals = (items) => {
   };
 };
 
-// ─── Build the template data object ─────────────────────────────────────────
+// ─── Main PDF Generation Function ────────────────────────────────────────────
+const generateInvoicePdf = async (invoiceData, items) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('At least one invoice item is required to generate PDF.');
+  }
 
-const buildTemplateData = (invoiceData, items) => {
+  // Fetch company & payment settings from backend SQLite database
+  let settingsMap = {};
+  try {
+    const settingsRows = await Settings.getAll();
+    if (Array.isArray(settingsRows)) {
+      settingsRows.forEach(r => {
+        if (r && r.setting_key) {
+          settingsMap[r.setting_key] = r.setting_value;
+        }
+      });
+    }
+  } catch (_) {
+    // Graceful fallback if database settings query is unavailable
+  }
+
   const normalizedItems = items.map(normalizeItem);
   const computedTotals = computeTotals(items);
-
-  // Prefer stored totals if they exist and are non-zero, else use computed
   const storedTotal = safeNumber(invoiceData.total_amount);
+
   const totals = storedTotal > 0 ? {
     taxable_amount: round2(safeNumber(invoiceData.taxable_amount)),
     cgst: round2(safeNumber(invoiceData.cgst)),
@@ -86,103 +139,533 @@ const buildTemplateData = (invoiceData, items) => {
     total_amount: round2(storedTotal)
   } : computedTotals;
 
-  return {
-    // Invoice header
-    invoice_number: invoiceData.invoice_number,
-    invoice_date: invoiceData.invoice_date,
-    eway_bill_number: invoiceData.eway_bill_number,
-    challan_number: invoiceData.challan_number,
-    challan_date: invoiceData.challan_date,
-    transport_name: invoiceData.transport_name,
-    vehicle_number: invoiceData.vehicle_number,
+  const isInterState = totals.igst > 0;
+  const invDateFormatted = invoiceData.invoice_date 
+    ? new Date(invoiceData.invoice_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
-    // Customer
-    customer_name: invoiceData.customer_name,
-    address: invoiceData.address,
-    gst_number: invoiceData.gst_number,
-    state: invoiceData.state,
-    state_code: invoiceData.state_code,
-    phone: invoiceData.phone,
+  const dueDateFormatted = invoiceData.due_date
+    ? new Date(invoiceData.due_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : '-';
 
-    // Line items
-    items: normalizedItems,
+  // Authoritative Company Details from Database / Invoice Data
+  const companyName = invoiceData.company_name || settingsMap['COMPANY_NAME'] || 'Harit Mangal Industries';
+  const companyAddress = invoiceData.company_address || settingsMap['COMPANY_ADDRESS'] || 'Antri, Gwalior, Madhya Pradesh - 474006, India';
+  const companyPhone = invoiceData.company_phone || settingsMap['COMPANY_PHONE'] || '9926308444';
+  const companyGst = invoiceData.company_gst || settingsMap['COMPANY_GST'] || '23AAACH7400M1ZZ';
 
-    // Totals
-    totals,
+  // ─── Dynamic Payment Details Resolution ────────────────────────────────────
+  const paymentMode = String(
+    invoiceData.payment_mode ||
+    invoiceData.payment_method ||
+    invoiceData.mode ||
+    settingsMap['DEFAULT_PAYMENT_MODE'] ||
+    ''
+  ).trim().toLowerCase();
 
-    // Bank details
-    bank_details: {
-      bank_name: invoiceData.bank_name,
-      account_holder: invoiceData.account_holder,
-      account_number: invoiceData.account_number,
-      ifsc_code: invoiceData.ifsc_code,
-      branch: invoiceData.branch
-    },
+  const bankName = invoiceData.bank_name || settingsMap['BANK_NAME'] || null;
+  const accountHolder = invoiceData.account_holder || settingsMap['BANK_ACCOUNT_HOLDER'] || null;
+  const accountNo = invoiceData.account_number || settingsMap['BANK_ACCOUNT_NO'] || settingsMap['BANK_ACCOUNT_NUMBER'] || null;
+  const ifscCode = invoiceData.ifsc_code || settingsMap['BANK_IFSC'] || settingsMap['BANK_IFSC_CODE'] || null;
+  const branch = invoiceData.branch || settingsMap['BANK_BRANCH'] || null;
 
-    // Payment & extras
-    payment_status: invoiceData.payment_status,
-    upi_id: invoiceData.upi_id,
-    logo_image: invoiceData.logo_image || null,
-    signature_image: invoiceData.signature_image || null,
-    stamp_image: invoiceData.stamp_image || null,
-    qr_code_image: invoiceData.qr_code_image || null
-  };
-};
+  const upiId = invoiceData.upi_id || settingsMap['UPI_ID'] || settingsMap['COMPANY_UPI'] || null;
+  const upiQrText = invoiceData.upi_qr || settingsMap['UPI_QR_INFO'] || null;
 
-// ─── Main PDF generation function ───────────────────────────────────────────
+  // Status badge styling
+  const statusUpper = (invoiceData.payment_status || 'Pending').toUpperCase();
+  const isPaid = statusUpper === 'PAID';
+  const statusBg = isPaid ? '#dcfce7' : '#fef3c7';
+  const statusColor = isPaid ? '#15803d' : '#b45309';
 
-const generateInvoicePdf = async (invoiceData, items) => {
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('At least one invoice item is required to generate PDF.');
+  // Build Dynamic Payment Section Stack
+  let paymentSectionContent = [];
+  if (paymentMode === 'cash') {
+    paymentSectionContent = [
+      { text: 'PAYMENT METHOD: CASH SETTLEMENT', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
+      {
+        columns: [
+          { width: 85, text: 'Payment Mode:\nStatus:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: `Cash Payment\n${isPaid ? 'Settled in Full (Cash Receipt Generated)' : 'Cash on Delivery Scheduled'}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+        ]
+      }
+    ];
+  } else if (paymentMode === 'upi' || (upiId && !bankName && !accountNo)) {
+    paymentSectionContent = [
+      { text: 'PAYMENT METHOD: UPI / DIGITAL SETTLEMENT', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
+      {
+        columns: [
+          { width: 85, text: 'Payment Mode:\nUPI ID / VPA:' + (upiQrText ? '\nReference / Note:' : ''), fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: `UPI Instant Transfer\n${upiId || 'Not provided'}` + (upiQrText ? `\n${upiQrText}` : ''), fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+        ]
+      }
+    ];
+  } else if (bankName || accountNo || ifscCode || paymentMode === 'bank' || paymentMode === 'neft' || paymentMode === 'rtgs' || paymentMode === 'cheque') {
+    paymentSectionContent = [
+      { text: 'BANK SETTLEMENT DETAILS', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
+      {
+        columns: [
+          { width: 80, text: 'Bank Name:\nAccount Name:\nAccount No:\nIFSC Code:\nBranch:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: `${bankName || '-'}\n${accountHolder || companyName}\n${accountNo || '-'}\n${ifscCode || '-'}\n${branch || '-'}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+        ]
+      }
+    ];
+  } else {
+    // Graceful fallback when no payment details exist
+    paymentSectionContent = [
+      { text: 'PAYMENT DETAILS', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
+      {
+        text: 'Payment details not configured. Please contact plant accounts.',
+        fontSize: 7,
+        italics: true,
+        color: '#64748b'
+      }
+    ];
   }
 
-  // Build HTML from template
-  const templatePath = path.join(__dirname, '..', 'templates', 'invoice.html');
-  let html = fs.readFileSync(templatePath, 'utf-8');
+  // ─── Build Line-Items Table ────────────────────────────────────────────────
+  const tableBody = [
+    // Header Row
+    [
+      { text: 'S.N.', style: 'tableHeader', alignment: 'center' },
+      { text: 'Item Description & Specifications', style: 'tableHeader' },
+      { text: 'HSN/SAC', style: 'tableHeader', alignment: 'center' },
+      { text: 'Qty', style: 'tableHeader', alignment: 'right' },
+      { text: 'Unit', style: 'tableHeader', alignment: 'center' },
+      { text: 'Rate (₹)', style: 'tableHeader', alignment: 'right' },
+      { text: 'Taxable Val (₹)', style: 'tableHeader', alignment: 'right' },
+      isInterState 
+        ? { text: 'IGST (₹)', style: 'tableHeader', alignment: 'right' }
+        : { text: 'CGST (₹)', style: 'tableHeader', alignment: 'right' },
+      isInterState
+        ? { text: 'Total (₹)', style: 'tableHeader', alignment: 'right' }
+        : { text: 'SGST (₹)', style: 'tableHeader', alignment: 'right' },
+      ...(isInterState ? [] : [{ text: 'Total (₹)', style: 'tableHeader', alignment: 'right' }])
+    ]
+  ];
 
-  const templateData = buildTemplateData(invoiceData, items);
+  normalizedItems.forEach((item, index) => {
+    const isEven = index % 2 === 1;
+    const rowBg = isEven ? '#f8fafc' : '#ffffff';
 
-  // Inject data BEFORE </head> so it's available before any script runs
-  const dataTag = `<script>window.INVOICE_DATA = ${JSON.stringify(templateData)};</script>`;
-  html = html.replace('</head>', `${dataTag}\n</head>`);
-
-  // Launch Puppeteer
-  const browser = await puppeteer.launch({
-    executablePath: await chromium.executablePath(),
-    headless: true,
-    args: [
-      ...chromium.args,
-      '--no-sandbox',
-      '--disable-setuid-sandbox'
-    ],
-    defaultViewport: chromium.defaultViewport
+    const row = [
+      { text: String(index + 1), alignment: 'center', fillColor: rowBg, fontSize: 8 },
+      { text: item.product_description, fillColor: rowBg, fontSize: 8 },
+      { text: item.hsn_code || '-', alignment: 'center', fillColor: rowBg, fontSize: 8 },
+      { text: Number(item.quantity).toLocaleString('en-IN'), alignment: 'right', fillColor: rowBg, fontSize: 8 },
+      { text: item.unit || 'Units', alignment: 'center', fillColor: rowBg, fontSize: 8 },
+      { text: safeNumber(item.rate).toFixed(2), alignment: 'right', fillColor: rowBg, fontSize: 8 },
+      { text: safeNumber(item.taxable_amount).toFixed(2), alignment: 'right', fillColor: rowBg, fontSize: 8 },
+      isInterState
+        ? { text: safeNumber(item.igst).toFixed(2), alignment: 'right', fillColor: rowBg, fontSize: 8 }
+        : { text: safeNumber(item.cgst).toFixed(2), alignment: 'right', fillColor: rowBg, fontSize: 8 },
+      isInterState
+        ? { text: safeNumber(item.total_amount).toFixed(2), bold: true, alignment: 'right', fillColor: rowBg, fontSize: 8, color: '#0f172a' }
+        : { text: safeNumber(item.sgst).toFixed(2), alignment: 'right', fillColor: rowBg, fontSize: 8 },
+      ...(isInterState ? [] : [{ text: safeNumber(item.total_amount).toFixed(2), bold: true, alignment: 'right', fillColor: rowBg, fontSize: 8, color: '#0f172a' }])
+    ];
+    tableBody.push(row);
   });
-  try {
-    const page = await browser.newPage();
 
-    // A4 viewport (96 DPI equivalent)
-    await page.setViewport({ width: 794, height: 1123 });
+  const colWidths = isInterState
+    ? [22, '*', 45, 35, 30, 52, 62, 52, 70]
+    : [20, '*', 42, 32, 28, 46, 56, 46, 46, 62];
 
-    // Load content and wait for network to settle
-    await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  // ─── PDF Document Definition ───────────────────────────────────────────────
+  const docDefinition = {
+    pageSize: 'A4',
+    pageOrientation: 'portrait',
+    pageMargins: [32, 30, 32, 30],
+    defaultStyle: {
+      font: 'Roboto',
+      fontSize: 8.5,
+      color: '#1e293b',
+      lineHeight: 1.15
+    },
+    styles: {
+      companyName: {
+        fontSize: 15,
+        bold: true,
+        color: '#0f172a',
+        letterSpacing: 0.5
+      },
+      invoiceBadge: {
+        fontSize: 13,
+        bold: true,
+        color: '#065f46',
+        letterSpacing: 1
+      },
+      cardTitle: {
+        fontSize: 8,
+        bold: true,
+        color: '#065f46',
+        letterSpacing: 0.5
+      },
+      tableHeader: {
+        fontSize: 7.5,
+        bold: true,
+        color: '#ffffff',
+        fillColor: '#0f172a'
+      },
+      summaryLabel: {
+        fontSize: 8,
+        color: '#475569'
+      },
+      summaryVal: {
+        fontSize: 8,
+        bold: true,
+        color: '#0f172a'
+      },
+      grandTotalLabel: {
+        fontSize: 9.5,
+        bold: true,
+        color: '#065f46'
+      },
+      grandTotalVal: {
+        fontSize: 10.5,
+        bold: true,
+        color: '#065f46'
+      }
+    },
+    content: [
+      // ── Header Section ────────────────────────────────────────────────────
+      {
+        columns: [
+          // Left: Company Info
+          {
+            width: '*',
+            stack: [
+              { text: companyName, style: 'companyName' },
+              { text: 'Green Energy & Pyrolysis Resource Recycling Plant', fontSize: 7.5, color: '#059669', bold: true, margin: [0, 1, 0, 3] },
+              { text: companyAddress, fontSize: 7.5, color: '#334155' },
+              {
+                margin: [0, 2, 0, 0],
+                text: [
+                  { text: 'GSTIN: ', bold: true, color: '#0f172a', fontSize: 7.5 },
+                  { text: companyGst, bold: true, color: '#065f46', fontSize: 7.5 },
+                  { text: '  |  Phone: ', bold: true, color: '#0f172a', fontSize: 7.5 },
+                  { text: companyPhone, fontSize: 7.5, color: '#334155' }
+                ]
+              }
+            ]
+          },
+          // Right: Invoice Title & Metadata
+          {
+            width: 175,
+            stack: [
+              {
+                table: {
+                  widths: ['*'],
+                  body: [
+                    [
+                      {
+                        fillColor: '#ecfdf5',
+                        border: [true, true, true, true],
+                        borderColor: ['#a7f3d0', '#a7f3d0', '#a7f3d0', '#a7f3d0'],
+                        stack: [
+                          { text: 'TAX INVOICE', style: 'invoiceBadge', alignment: 'center' },
+                          { text: 'ORIGINAL FOR RECIPIENT', fontSize: 6.5, color: '#047857', bold: true, alignment: 'center', margin: [0, 1, 0, 0] }
+                        ],
+                        margin: [3, 3, 3, 3]
+                      }
+                    ]
+                  ]
+                },
+                layout: {
+                  hLineWidth: () => 1,
+                  vLineWidth: () => 1,
+                  hLineColor: () => '#a7f3d0',
+                  vLineColor: () => '#a7f3d0'
+                }
+              },
+              {
+                margin: [0, 4, 0, 0],
+                table: {
+                  widths: [65, '*'],
+                  body: [
+                    [{ text: 'Invoice No:', bold: true, fontSize: 7.5, color: '#475569' }, { text: invoiceData.invoice_number || 'INV-DRAFT', fontSize: 7.5, bold: true, color: '#0f172a' }],
+                    [{ text: 'Invoice Date:', bold: true, fontSize: 7.5, color: '#475569' }, { text: invDateFormatted, fontSize: 7.5, color: '#0f172a' }],
+                    [{ text: 'Due Date:', bold: true, fontSize: 7.5, color: '#475569' }, { text: dueDateFormatted, fontSize: 7.5, color: '#0f172a' }],
+                    [
+                      { text: 'Status:', bold: true, fontSize: 7.5, color: '#475569' },
+                      {
+                        text: ` ${statusUpper} `,
+                        fontSize: 7,
+                        bold: true,
+                        color: statusColor,
+                        fillColor: statusBg,
+                        alignment: 'center'
+                      }
+                    ]
+                  ]
+                },
+                layout: 'noBorders'
+              }
+            ]
+          }
+        ],
+        margin: [0, 0, 0, 8]
+      },
 
-    // Wait until the inline script signals it has finished rendering
-    await page.waitForFunction(() => window.INVOICE_RENDERED === true, { timeout: 10000 });
+      // ── Decorative Accent Bar ─────────────────────────────────────────────
+      {
+        table: {
+          widths: ['*'],
+          body: [[{ text: '', fillColor: '#059669', height: 2 }]]
+        },
+        layout: 'noBorders',
+        margin: [0, 0, 0, 8]
+      },
 
-    // Generate A4 PDF
-    const pdfBuffer = await page.pdf({
-      format: 'A4',
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: { top: '0mm', bottom: '0mm', left: '0mm', right: '0mm' }
-    });
+      // ── Buyer Details & Dispatch Information Cards ─────────────────────────
+      {
+        columns: [
+          // Billed To Card
+          {
+            width: '*',
+            table: {
+              widths: ['*'],
+              body: [
+                [
+                  {
+                    fillColor: '#f8fafc',
+                    border: [true, true, true, true],
+                    borderColor: ['#cbd5e1', '#cbd5e1', '#cbd5e1', '#cbd5e1'],
+                    stack: [
+                      { text: 'BILLED TO (BUYER DETAILS)', style: 'cardTitle', margin: [0, 0, 0, 3] },
+                      { text: invoiceData.customer_name || 'Cash Sale / Unregistered Buyer', bold: true, fontSize: 8.5, color: '#0f172a' },
+                      { text: invoiceData.address || '-', fontSize: 7.5, color: '#334155', margin: [0, 1, 0, 1] },
+                      {
+                        margin: [0, 1, 0, 0],
+                        text: [
+                          { text: 'GSTIN: ', bold: true, fontSize: 7.5, color: '#0f172a' },
+                          { text: invoiceData.gst_number || 'URP (Unregistered)', fontSize: 7.5, color: '#065f46', bold: true }
+                        ]
+                      },
+                      {
+                        margin: [0, 1, 0, 0],
+                        text: [
+                          { text: 'State: ', color: '#64748b', fontSize: 7 },
+                          { text: `${invoiceData.state || 'Madhya Pradesh'} (${invoiceData.state_code || '23'})`, fontSize: 7, color: '#334155' },
+                          { text: '   Phone: ', color: '#64748b', fontSize: 7 },
+                          { text: invoiceData.phone || '-', fontSize: 7, color: '#334155' }
+                        ]
+                      }
+                    ],
+                    margin: [6, 5, 6, 5]
+                  }
+                ]
+              ]
+            },
+            layout: {
+              hLineWidth: () => 0.75,
+              vLineWidth: () => 0.75,
+              hLineColor: () => '#cbd5e1',
+              vLineColor: () => '#cbd5e1'
+            }
+          },
+          // Transport / Dispatch Card
+          {
+            width: 195,
+            table: {
+              widths: ['*'],
+              body: [
+                [
+                  {
+                    fillColor: '#f8fafc',
+                    border: [true, true, true, true],
+                    borderColor: ['#cbd5e1', '#cbd5e1', '#cbd5e1', '#cbd5e1'],
+                    stack: [
+                      { text: 'DISPATCH & TRANSPORT DETAILS', style: 'cardTitle', margin: [0, 0, 0, 3] },
+                      {
+                        table: {
+                          widths: [65, '*'],
+                          body: [
+                            [{ text: 'E-Way Bill No:', color: '#64748b', fontSize: 7 }, { text: invoiceData.eway_bill_number || '-', fontSize: 7, bold: true, color: '#0f172a' }],
+                            [{ text: 'Vehicle No:', color: '#64748b', fontSize: 7 }, { text: invoiceData.vehicle_number || '-', fontSize: 7, color: '#0f172a' }],
+                            [{ text: 'Transporter:', color: '#64748b', fontSize: 7 }, { text: invoiceData.transport_name || '-', fontSize: 7, color: '#0f172a' }],
+                            [{ text: 'Place of Supply:', color: '#64748b', fontSize: 7 }, { text: invoiceData.place_of_supply || (invoiceData.state || 'Madhya Pradesh'), fontSize: 7, color: '#0f172a' }],
+                            [{ text: 'Challan No/Date:', color: '#64748b', fontSize: 7 }, { text: `${invoiceData.challan_number || '-'}${invoiceData.challan_date ? ' / ' + invoiceData.challan_date : ''}`, fontSize: 7, color: '#0f172a' }]
+                          ]
+                        },
+                        layout: 'noBorders'
+                      }
+                    ],
+                    margin: [6, 5, 6, 5]
+                  }
+                ]
+              ]
+            },
+            layout: {
+              hLineWidth: () => 0.75,
+              vLineWidth: () => 0.75,
+              hLineColor: () => '#cbd5e1',
+              vLineColor: () => '#cbd5e1'
+            },
+            margin: [8, 0, 0, 0]
+          }
+        ],
+        margin: [0, 0, 0, 8]
+      },
 
-    await page.close();
-    return pdfBuffer;
+      // ── Line-Items Table ──────────────────────────────────────────────────
+      {
+        table: {
+          headerRows: 1,
+          widths: colWidths,
+          body: tableBody
+        },
+        layout: {
+          hLineWidth: (i, node) => (i === 0 || i === 1 || i === node.table.body.length) ? 1 : 0.5,
+          vLineWidth: () => 0.5,
+          hLineColor: (i, node) => i === 1 ? '#0f172a' : (i === 0 || i === node.table.body.length ? '#cbd5e1' : '#e2e8f0'),
+          vLineColor: () => '#e2e8f0',
+          paddingLeft: () => 4,
+          paddingRight: () => 4,
+          paddingTop: () => 3.5,
+          paddingBottom: () => 3.5
+        },
+        margin: [0, 0, 0, 8]
+      },
 
-  } finally {
-    await browser.close();
-  }
+      // ── Bottom Section: Amount in Words, Payment Details, and Totals ──────
+      {
+        columns: [
+          // Left Column (Words & Dynamic Payment Details)
+          {
+            width: '*',
+            stack: [
+              // Amount in Words Box
+              {
+                table: {
+                  widths: ['*'],
+                  body: [
+                    [
+                      {
+                        fillColor: '#f0fdf4',
+                        border: [true, true, true, true],
+                        borderColor: ['#bbf7d0', '#bbf7d0', '#bbf7d0', '#bbf7d0'],
+                        stack: [
+                          { text: 'INVOICE AMOUNT IN WORDS:', fontSize: 7, bold: true, color: '#047857' },
+                          { text: numberToWords(totals.total_amount), bold: true, fontSize: 7.5, color: '#065f46', margin: [0, 1, 0, 0] }
+                        ],
+                        margin: [5, 4, 5, 4]
+                      }
+                    ]
+                  ]
+                },
+                layout: {
+                  hLineWidth: () => 0.75,
+                  vLineWidth: () => 0.75,
+                  hLineColor: () => '#bbf7d0',
+                  vLineColor: () => '#bbf7d0'
+                },
+                margin: [0, 0, 0, 6]
+              },
+              // Payment Details Box (Dynamic: UPI, Cash, Bank, or Graceful fallback)
+              {
+                table: {
+                  widths: ['*'],
+                  body: [
+                    [
+                      {
+                        fillColor: '#f8fafc',
+                        border: [true, true, true, true],
+                        borderColor: ['#cbd5e1', '#cbd5e1', '#cbd5e1', '#cbd5e1'],
+                        stack: paymentSectionContent,
+                        margin: [5, 4, 5, 4]
+                      }
+                    ]
+                  ]
+                },
+                layout: {
+                  hLineWidth: () => 0.75,
+                  vLineWidth: () => 0.75,
+                  hLineColor: () => '#cbd5e1',
+                  vLineColor: () => '#cbd5e1'
+                }
+              }
+            ]
+          },
+          // Right Column (Totals Breakdown)
+          {
+            width: 200,
+            table: {
+              widths: [105, '*'],
+              body: [
+                [{ text: 'Total Taxable Amount:', style: 'summaryLabel' }, { text: fmtCur(totals.taxable_amount), style: 'summaryVal', alignment: 'right' }],
+                ...(isInterState ? [
+                  [{ text: 'Integrated Tax (IGST 18%):', style: 'summaryLabel' }, { text: fmtCur(totals.igst), style: 'summaryVal', alignment: 'right' }]
+                ] : [
+                  [{ text: 'Central Tax (CGST 9%):', style: 'summaryLabel' }, { text: fmtCur(totals.cgst), style: 'summaryVal', alignment: 'right' }],
+                  [{ text: 'State Tax (SGST 9%):', style: 'summaryLabel' }, { text: fmtCur(totals.sgst), style: 'summaryVal', alignment: 'right' }]
+                ]),
+                [
+                  { text: 'Total GST Amount:', style: 'summaryLabel' },
+                  { text: fmtCur(isInterState ? totals.igst : (totals.cgst + totals.sgst)), style: 'summaryVal', alignment: 'right' }
+                ],
+                [
+                  { text: 'TOTAL INVOICE VALUE:', style: 'grandTotalLabel', fillColor: '#ecfdf5' },
+                  { text: fmtCur(totals.total_amount), style: 'grandTotalVal', alignment: 'right', fillColor: '#ecfdf5' }
+                ]
+              ]
+            },
+            layout: {
+              hLineWidth: (i, node) => (i === 0 || i === node.table.body.length - 1 || i === node.table.body.length) ? 1 : 0.5,
+              vLineWidth: () => 0.5,
+              hLineColor: (i, node) => i === node.table.body.length ? '#059669' : '#cbd5e1',
+              vLineColor: () => '#e2e8f0',
+              paddingLeft: () => 6,
+              paddingRight: () => 6,
+              paddingTop: () => 3.5,
+              paddingBottom: () => 3.5
+            },
+            margin: [8, 0, 0, 0]
+          }
+        ],
+        margin: [0, 0, 0, 10]
+      },
+
+      // ── Terms & Conditions and Authorized Signatory ────────────────────────
+      {
+        columns: [
+          // Terms & Conditions
+          {
+            width: '*',
+            stack: [
+              { text: 'TERMS & CONDITIONS:', fontSize: 7, bold: true, color: '#475569' },
+              {
+                text: '1. Goods once sold will not be accepted back or exchanged.\n2. Interest @ 18% p.a. will be levied on payments delayed beyond the due date.\n3. All disputes are subject to Gwalior (M.P.) jurisdiction only.',
+                fontSize: 6.5,
+                color: '#64748b',
+                lineHeight: 1.25,
+                margin: [0, 1, 0, 0]
+              }
+            ]
+          },
+          // Authorized Signatory
+          {
+            width: 175,
+            stack: [
+              { text: `For ${companyName}`, fontSize: 7.5, bold: true, alignment: 'right', color: '#0f172a' },
+              { text: '', margin: [0, 12, 0, 12] }, // Signatory signature space
+              { text: 'Authorised Signatory', fontSize: 7, bold: true, color: '#475569', alignment: 'right' }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+
+  const pdfDoc = pdfmake.createPdf(docDefinition);
+  const buffer = await pdfDoc.getBuffer();
+  return buffer;
 };
 
-module.exports = { generateInvoicePdf };
+// Aliases for compatibility
+const buildInvoicePdf = generateInvoicePdf;
+
+module.exports = {
+  generateInvoicePdf,
+  buildInvoicePdf
+};

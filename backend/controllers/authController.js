@@ -1,78 +1,127 @@
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { normalizeRole } = require('../middleware/auth');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
 
 const generateToken = (id, role) => {
-  return jwt.sign({ id, role }, process.env.JWT_SECRET, {
+  return jwt.sign({ id, role: normalizeRole(role) }, JWT_SECRET, {
     expiresIn: '30d',
   });
 };
 
-// REGISTER
+// REGISTER (Public self-registration for Buyers only)
 exports.registerUser = async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
+    const { name, email, password } = req.body;
+
+    if (!name || !name.trim() || !email || !email.trim() || !password) {
+      return res.status(400).json({ success: false, message: "Please provide name, email, and password" });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters long" });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
 
     const [existing] = await db.query(
-      "SELECT * FROM users WHERE email = ?",
-      [email]
+      "SELECT * FROM users WHERE LOWER(TRIM(email)) = ?",
+      [cleanEmail]
     );
 
     if (existing.length > 0) {
-      return res.status(400).json({ message: "User already exists" });
+      return res.status(400).json({ success: false, message: "User already exists with this email" });
     }
 
+    // Public registration ALWAYS creates a Buyer account. Internal roles cannot be registered publicly.
+    const assignedRole = "Buyer";
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    await db.query(
-      "INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)",
-      [name, email, hashedPassword, role || "Worker"]
+    const [result] = await db.query(
+      "INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)",
+      [cleanName, cleanEmail, hashedPassword, assignedRole]
     );
 
-    res.status(201).json({ message: "User registered" });
+    const token = generateToken(result.insertId, assignedRole);
+
+    res.status(201).json({ 
+      success: true,
+      message: "Buyer account registered successfully",
+      token,
+      user: {
+        id: result.insertId,
+        name: cleanName,
+        email: cleanEmail,
+        role: assignedRole
+      }
+    });
 
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server error" });
+    console.error('Registration error:', err);
+    res.status(500).json({ success: false, message: "Server error during registration" });
   }
 };
+
 
 // LOGIN
 exports.loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
 
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "Please provide email and password" });
+    }
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanPassword = typeof password === 'string' ? password.trim() : password;
+
     const [users] = await db.query(
-      "SELECT * FROM users WHERE email = ?",
-      [email]
+      "SELECT * FROM users WHERE LOWER(TRIM(email)) = ?",
+      [cleanEmail]
     );
 
+
+
+
     if (users.length === 0) {
-      return res.status(401).json({ message: "Invalid credentials" });
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
     }
 
     const user = users[0];
 
-    const isMatch = await bcrypt.compare(password, user.password);
-
-    if (!isMatch) {
-      return res.status(401).json({ message: "Invalid credentials" });
+    // Check if account is active
+    if (user.is_active === 0 || user.is_active === false) {
+      return res.status(403).json({ success: false, message: "Account is deactivated. Please contact an administrator." });
     }
 
-    const token = generateToken(user.id, user.role);
+    const isMatch = await bcrypt.compare(cleanPassword, user.password);
+
+
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
+    }
+
+    const normalizedRole = normalizeRole(user.role);
+
+    const token = generateToken(user.id, normalizedRole);
 
     res.json({
+      success: true,
       token,
       user: {
         id: user.id,
         name: user.name,
-        role: user.role
+        email: user.email,
+        role: normalizedRole
       }
     });
 
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    res.status(500).json({ success: false, message: "Server error" });
   }
 };
 
@@ -85,12 +134,15 @@ exports.getMe = async (req, res) => {
     );
 
     if (rows.length === 0) {
-      return res.status(404).json({ message: "User not found" });
+      return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    res.json({ user: rows[0] });
+    const user = rows[0];
+    user.role = normalizeRole(user.role);
+
+    res.json({ success: true, user });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: "Server error" });
+    res.status(500).json({ success: false, message: "Server error" });
   }
-};
+};

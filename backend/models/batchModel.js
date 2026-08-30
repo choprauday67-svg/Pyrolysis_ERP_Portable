@@ -13,9 +13,11 @@ const Batch = {
 
     create: async (data) => {
         const { batch_number, input_tyres, status, start_time, date } = data;
+        const dateStr = date ? (typeof date === 'string' ? date : date.toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+        const startTimeStr = start_time ? (typeof start_time === 'string' ? start_time : start_time.toISOString().slice(0, 19).replace('T', ' ')) : null;
         const [result] = await db.execute(
             'INSERT INTO batches (batch_number, input_tyres, status, start_time, date) VALUES (?, ?, ?, ?, ?)',
-            [batch_number, input_tyres, status || 'Planned', start_time || null, date || new Date()]
+            [batch_number, input_tyres, status || 'Planned', startTimeStr, dateStr]
         );
         return result.insertId;
     },

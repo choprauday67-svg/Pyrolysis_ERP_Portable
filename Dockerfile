@@ -1,12 +1,10 @@
-FROM node:20-alpine
+FROM node:20-bookworm-slim
 WORKDIR /usr/src/app
 
-# Copy backend package files
+# Install backend dependencies
 COPY backend/package*.json ./backend/
-
-# Install backend dependencies (production only)
 WORKDIR /usr/src/app/backend
-RUN npm install --production
+RUN npm ci --only=production
 
 # Copy backend and frontend source
 WORKDIR /usr/src/app
@@ -15,6 +13,6 @@ COPY frontend/ ./frontend/
 
 EXPOSE 5000
 
-# Start server
 WORKDIR /usr/src/app/backend
+ENV NODE_ENV=production
 CMD ["node", "server.js"]

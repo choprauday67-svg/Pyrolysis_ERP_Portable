@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>User Management & RBAC — HARIT MANGAL INDUSTRIES</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/assets/index-DDIcup4v.css" />
+    <link rel="stylesheet" href="/biz-styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <a href="/" class="brand-link"><strong>HARIT MANGAL</strong> INDUSTRIES</a>
+        <nav class="biz-main-nav"></nav>
+      </div>
+    </header>
+
+    <div id="flash-container"></div>
+
+    <main class="page-container">
+      <div class="page-header" style="margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div>
+          <h1>User Management & Access Control</h1>
+          <p>Create accounts, assign RBAC permissions, and manage user active status.</p>
+        </div>
+        <div>
+          <span style="padding: 6px 14px; border-radius: 999px; font-weight: 600; font-size: 0.85rem; background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4);">
+            🛡️ Admin Privilege Required
+          </span>
+        </div>
+      </div>
+
+      <!-- Add / Edit User Panel -->
+      <section class="card" style="margin-bottom: 28px;">
+        <h2 id="form-title" style="margin-bottom: 16px;">👤 Create New User Account</h2>
+        <form id="user-form">
+          <div class="grid grid-2" style="gap: 16px; margin-bottom: 16px;">
+            <div>
+              <label for="user-name">Full Name</label>
+              <input id="user-name" type="text" placeholder="e.g. Rahul Sharma" required />
+            </div>
+            <div>
+              <label for="user-email">Email / Username</label>
+              <input id="user-email" type="email" placeholder="e.g. rahul@example.com" required />
+            </div>
+          </div>
+
+          <div class="grid grid-3" style="gap: 16px; margin-bottom: 20px;">
+            <div>
+              <label for="user-password" id="password-label">Password (min 6 characters)</label>
+              <input id="user-password" type="password" placeholder="••••••••" required />
+              <small id="password-hint" style="color: var(--text-dim); display: none; font-size: 0.75rem;">Leave blank to keep existing password.</small>
+            </div>
+            <div>
+              <label for="user-role">System Role</label>
+              <select id="user-role" required>
+                <option value="Admin">Admin (Full System Access)</option>
+                <option value="Production Employee">Production Employee (Plant-floor Operations)</option>
+                <option value="Accountant">Accountant (Financial & Accounting)</option>
+                <option value="Buyer" selected>Buyer (Market & Orders Portal)</option>
+              </select>
+            </div>
+            <div>
+              <label for="user-status">Account Status</label>
+              <select id="user-status">
+                <option value="1" selected>Active (Can Log In)</option>
+                <option value="0">Deactivated (Blocked)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="save-user-btn" type="submit">➕ Create Account</button>
+            <button id="cancel-edit-btn" type="button" class="secondary" style="display: none;">Cancel</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Users Directory Table -->
+      <section class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 18px;">
+          <div>
+            <h2 style="margin: 0;">📋 System Users Directory (<span id="user-count">0</span>)</h2>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <input id="search-input" type="text" placeholder="Search by name or email..." style="margin: 0; min-width: 240px;" />
+            <select id="role-filter" style="margin: 0; min-width: 140px;">
+              <option value="">All Roles</option>
+              <option value="Admin">Admin</option>
+              <option value="Production Employee">Production Employee</option>
+              <option value="Accountant">Accountant</option>
+              <option value="Buyer">Buyer</option>
+            </select>
+            <button id="refresh-btn" class="secondary small">🔄 Refresh</button>
+          </div>
+        </div>
+
+
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Email / Username</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Created At</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="user-list">
+              <tr class="loading-row"><td colspan="7">Loading users directory...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/biz-modules.js"></script>
+    <script>
+      // ── Access Protection: Admin only ──────────────────────────────────────
+      if (!window.bizHelpers.enforcePageAuth(['Admin'])) {
+        // Redirection handled by enforcePageAuth
+      }
+
+      window.bizHelpers.buildNav();
+
+      // State
+      let allUsers = [];
+      let editingUserId = null;
+      const currentTokenUser = (() => {
+        try { return JSON.parse(localStorage.getItem('user')) || {}; } catch (_) { return {}; }
+      })();
+
+      // DOM Elements
+      const userForm = document.getElementById('user-form');
+      const formTitle = document.getElementById('form-title');
+      const nameInput = document.getElementById('user-name');
+      const emailInput = document.getElementById('user-email');
+      const passwordInput = document.getElementById('user-password');
+      const passwordLabel = document.getElementById('password-label');
+      const passwordHint = document.getElementById('password-hint');
+      const roleSelect = document.getElementById('user-role');
+      const statusSelect = document.getElementById('user-status');
+      const saveBtn = document.getElementById('save-user-btn');
+      const cancelBtn = document.getElementById('cancel-edit-btn');
+      const searchInput = document.getElementById('search-input');
+      const roleFilter = document.getElementById('role-filter');
+      const refreshBtn = document.getElementById('refresh-btn');
+      const userList = document.getElementById('user-list');
+      const userCount = document.getElementById('user-count');
+
+      // ── Render User Table ──────────────────────────────────────────────────
+      const renderUsers = () => {
+        const q = searchInput.value.trim().toLowerCase();
+        const rFilter = roleFilter.value;
+
+        const filtered = allUsers.filter(u => {
+          const matchQ = !q || (u.name && u.name.toLowerCase().includes(q)) || (u.email && u.email.toLowerCase().includes(q));
+          const matchR = !rFilter || u.role === rFilter;
+          return matchQ && matchR;
+        });
+
+        userCount.textContent = filtered.length;
+
+        if (!filtered.length) {
+          userList.innerHTML = '<tr class="loading-row"><td colspan="7">No user accounts match your search.</td></tr>';
+          return;
+        }
+
+        userList.innerHTML = filtered.map(u => {
+          const isActive = u.is_active === 1 || u.is_active === true;
+          const isSelf = currentTokenUser.id === u.id || currentTokenUser.email === u.email;
+
+          const roleBadge = u.role === 'Admin'
+            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);">Admin</span>'
+            : u.role === 'Accountant'
+            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(168,85,247,0.2);color:#d8b4fe;border:1px solid rgba(168,85,247,0.4);">Accountant</span>'
+            : u.role === 'Production Employee' || u.role === 'Employee'
+            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(59,130,246,0.2);color:#93c5fd;border:1px solid rgba(59,130,246,0.4);">Production Employee</span>'
+            : '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">Buyer</span>';
+
+
+          const statusPill = isActive
+            ? '<span class="status-pill status-paid" style="font-size:0.75rem;">● Active</span>'
+            : '<span class="status-pill status-overdue" style="font-size:0.75rem;">○ Deactivated</span>';
+
+          return `
+            <tr style="${!isActive ? 'opacity: 0.65;' : ''}">
+              <td>#${u.id}</td>
+              <td><strong>${u.name}</strong> ${isSelf ? '<span style="color:#60a5fa;font-size:0.75rem;">(You)</span>' : ''}</td>
+              <td>${u.email}</td>
+              <td>${roleBadge}</td>
+              <td>${statusPill}</td>
+              <td>${u.created_at ? new Date(u.created_at).toLocaleDateString('en-IN') : '-'}</td>
+              <td style="text-align: right;">
+                <div class="btn-row" style="justify-content: flex-end;">
+                  <button class="secondary small" data-action="edit" data-id="${u.id}">Edit</button>
+                  ${!isSelf ? `
+                    <button class="${isActive ? 'warning' : 'secondary'} small" data-action="toggle" data-id="${u.id}" data-active="${isActive ? '1' : '0'}">
+                      ${isActive ? 'Deactivate' : 'Activate'}
+                    </button>
+                    <button class="danger small" data-action="delete" data-id="${u.id}" data-name="${u.name}">Delete</button>
+                  ` : ''}
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      };
+
+      // ── Load Users from API ────────────────────────────────────────────────
+      const loadUsers = async () => {
+        userList.innerHTML = '<tr class="loading-row"><td colspan="7">Loading users directory...</td></tr>';
+        try {
+          const resp = await window.bizHelpers.apiRequest('/api/users');
+          allUsers = resp.users || [];
+          renderUsers();
+        } catch (err) {
+          userList.innerHTML = '<tr><td colspan="7" style="color:var(--danger);text-align:center;padding:24px;">Failed to load users: ' + err.message + '</td></tr>';
+        }
+      };
+
+      // ── Reset Form ─────────────────────────────────────────────────────────
+      const resetForm = () => {
+        editingUserId = null;
+        userForm.reset();
+        formTitle.textContent = '👤 Create New User Account';
+        saveBtn.textContent = '➕ Create Account';
+        passwordInput.required = true;
+        passwordLabel.textContent = 'Password (min 6 characters)';
+        passwordHint.style.display = 'none';
+        cancelBtn.style.display = 'none';
+      };
+
+      // ── Populate Form for Edit ─────────────────────────────────────────────
+      const startEdit = (userId) => {
+        const u = allUsers.find(x => x.id === userId);
+        if (!u) return;
+
+        editingUserId = u.id;
+        nameInput.value = u.name;
+        emailInput.value = u.email;
+        passwordInput.value = '';
+        passwordInput.required = false;
+        passwordLabel.textContent = 'New Password (Optional)';
+        passwordHint.style.display = 'block';
+        roleSelect.value = u.role;
+        statusSelect.value = (u.is_active === 1 || u.is_active === true) ? '1' : '0';
+
+        formTitle.textContent = `✏️ Edit User: ${u.name}`;
+        saveBtn.textContent = '💾 Update User';
+        cancelBtn.style.display = 'inline-block';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+
+      // ── Event Handlers ─────────────────────────────────────────────────────
+      userForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const name = nameInput.value.trim();
+        const email = emailInput.value.trim();
+        const password = passwordInput.value;
+        const role = roleSelect.value;
+        const is_active = statusSelect.value === '1';
+
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
+
+        try {
+          if (editingUserId) {
+            // Update User
+            const payload = { name, email, role, is_active };
+            if (password && password.trim()) payload.password = password;
+
+            await window.bizHelpers.apiRequest(`/api/users/${editingUserId}`, {
+              method: 'PUT',
+              body: payload
+            });
+            window.bizHelpers.createFlash('User account updated successfully!', 'success');
+          } else {
+            // Create User
+            await window.bizHelpers.apiRequest('/api/users', {
+              method: 'POST',
+              body: { name, email, password, role, is_active }
+            });
+            window.bizHelpers.createFlash('User account created successfully!', 'success');
+          }
+
+          resetForm();
+          await loadUsers();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message || 'Action failed', 'error');
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = editingUserId ? '💾 Update User' : '➕ Create Account';
+        }
+      });
+
+      cancelBtn.addEventListener('click', resetForm);
+      searchInput.addEventListener('input', renderUsers);
+      roleFilter.addEventListener('change', renderUsers);
+      refreshBtn.addEventListener('click', loadUsers);
+
+      // Table Action Delegations
+      userList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+
+        const action = btn.dataset.action;
+        const id = Number(btn.dataset.id);
+
+        if (action === 'edit') {
+          startEdit(id);
+        } else if (action === 'toggle') {
+          const currentlyActive = btn.dataset.active === '1';
+          const newStatus = !currentlyActive;
+          btn.disabled = true;
+          try {
+            await window.bizHelpers.apiRequest(`/api/users/${id}/status`, {
+              method: 'PATCH',
+              body: { is_active: newStatus }
+            });
+            window.bizHelpers.createFlash(`User account ${newStatus ? 'activated' : 'deactivated'}!`, 'success');
+            await loadUsers();
+          } catch (err) {
+            window.bizHelpers.createFlash(err.message || 'Status update failed', 'error');
+            btn.disabled = false;
+          }
+        } else if (action === 'delete') {
+          const name = btn.dataset.name || 'this user';
+          if (!confirm(`Are you sure you want to permanently delete user "${name}"?`)) return;
+
+          btn.disabled = true;
+          try {
+            await window.bizHelpers.apiRequest(`/api/users/${id}`, {
+              method: 'DELETE'
+            });
+            window.bizHelpers.createFlash('User deleted successfully', 'success');
+            await loadUsers();
+          } catch (err) {
+            window.bizHelpers.createFlash(err.message || 'Delete failed', 'error');
+            btn.disabled = false;
+          }
+        }
+      });
+
+      // Initial load
+      loadUsers();
+    </script>
+  </body>
+</html>

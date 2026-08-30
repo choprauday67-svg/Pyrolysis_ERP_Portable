@@ -9,14 +9,16 @@ const {
   downloadInvoicePdf,
   getInvoicePreview
 } = require('../controllers/invoiceController');
-const { protect } = require('../middleware/auth');
+const { protect, admin, authorize } = require('../middleware/auth');
 
-router.get('/', protect, getAllInvoices);
-router.get('/:id', protect, getInvoiceById);
-router.get('/:id/preview', protect, getInvoicePreview);
-router.get('/:id/pdf', protect, downloadInvoicePdf);
-router.post('/', protect, createInvoice);
-router.put('/:id', protect, updateInvoice);
-router.delete('/:id', protect, deleteInvoice);
+router.get('/', protect, authorize('Accountant'), getAllInvoices);
+router.get('/:id', protect, authorize('Accountant'), getInvoiceById);
+router.get('/:id/preview', protect, authorize('Accountant'), getInvoicePreview);
+router.get('/:id/pdf', protect, authorize('Accountant'), downloadInvoicePdf);
+router.post('/', protect, authorize('Accountant'), createInvoice);
+router.put('/:id', protect, authorize('Accountant'), updateInvoice);
+router.delete('/:id', protect, admin, deleteInvoice);
+
 
 module.exports = router;
+
