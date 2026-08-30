@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
-    role TEXT DEFAULT 'Buyer' CHECK (role IN ('Admin', 'Employee', 'Buyer', 'Worker', 'Customer')),
+    role TEXT DEFAULT 'Buyer' CHECK (role IN ('Admin', 'Production Employee', 'Accountant', 'Buyer', 'Employee', 'Worker', 'Customer')),
+    is_active INTEGER DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -55,9 +56,9 @@ CREATE TABLE IF NOT EXISTS batches (
 -- 5. Sales & Dispatches
 CREATE TABLE IF NOT EXISTS sales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_type TEXT NOT NULL CHECK (product_type IN ('Oil', 'Carbon Black', 'Steel')),
+    product_type TEXT NOT NULL CHECK (product_type IN ('Oil', 'Carbon Black', 'Steel', 'Steel Wire', 'Tyres', 'Gas')),
     quantity REAL NOT NULL,
-    price_per_unit REAL NOT NULL,
+    price_per_unit REAL NOT NULL DEFAULT 0,
     buyer TEXT NOT NULL,
     date DATE NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     type TEXT NOT NULL CHECK (type IN ('Transport', 'Labor', 'Electricity', 'Maintenance', 'Other')),
     amount REAL NOT NULL,
     date DATE NOT NULL,
+    description TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
