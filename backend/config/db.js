@@ -1,63 +1,95 @@
 'use strict';
 
 /**
- * config/db.js — SQLite connection layer (better-sqlite3)
+ * config/db.js — Dual Database Adapter Layer (PostgreSQL / SQLite)
  * ─────────────────────────────────────────────────────────────────────────────
- * Drop-in replacement for the former PostgreSQL (pg) wrapper.
+ * Automatically selects the database driver:
+ *  • PostgreSQL: When DATABASE_URL or POSTGRES_URL environment variable is set (Neon / Vercel Production)
+ *  • SQLite (better-sqlite3): Default for Local Development when no cloud DB URL is set
  *
- * Public interface (unchanged — zero changes required in any model/controller):
+ * Public interface (100% unified — zero changes required in any model/controller):
  *  • db.execute(sql, params)  → SELECT returns [rows], others return [{ insertId, affectedRows }]
  *  • db.query(sql, params)    → alias for execute
- *  • db.testConnection()      → verifies the db file opens correctly
- *  • db.closePool()           → closes the SQLite connection
- *
- * DB file: backend/pyrolysis_erp.db  (existing production database — never recreated)
+ *  • db.testConnection()      → verifies the database connection
+ *  • db.closePool()           → closes active connections
+ *  • db.getRawDb()            → raw database instance (for SQLite migrations)
+ *  • db.isPostgresDriver()    → boolean indicating active driver
  */
 
-const Database = require('better-sqlite3');
-const path     = require('path');
-const fs       = require('fs');
-const os       = require('os');
+const path = require('path');
+const fs   = require('fs');
+const os   = require('os');
+require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 require('dotenv').config();
 
-// ── Resolve DB path ────────────────────────────────────────────────────────────
-// Prefer DB_PATH env var; for Vercel / serverless default to /tmp, fallback to pyrolysis_erp.db in backend
-let DB_PATH;
-if (process.env.DB_PATH) {
-  DB_PATH = path.resolve(__dirname, '..', process.env.DB_PATH);
-} else if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-  DB_PATH = path.join(os.tmpdir(), 'pyrolysis_erp.db');
+const isPostgres = Boolean(process.env.DATABASE_URL || process.env.POSTGRES_URL);
+
+// ── Detect statement type ──────────────────────────────────────────────────────
+const SELECT_RE = /^\s*(SELECT|WITH|PRAGMA)\b/i;
+const INSERT_RE = /^\s*INSERT\b/i;
+
+let _db = null;      // SQLite Database instance
+let _pgPool = null;  // PostgreSQL Pool instance
+let _pgInitPromise = null;
+
+if (isPostgres) {
+  // ── PostgreSQL Driver Initialization (Neon / Cloud PostgreSQL) ──────────────
+  const { Pool } = require('pg');
+  const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  const isLocalhost = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+
+  _pgPool = new Pool({
+    connectionString,
+    ssl: isLocalhost ? false : { rejectUnauthorized: false },
+    max: parseInt(process.env.PG_MAX_POOL || '10', 10),
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  });
+
+  _pgPool.on('error', (err) => {
+    console.error('❌ Unexpected PostgreSQL pool error:', err.message);
+  });
+
+  console.log('✅ PostgreSQL driver initialized for Pyrolysis ERP');
+
+  // Initialize compatibility functions in PostgreSQL
+  _pgInitPromise = initPgCompatibility(_pgPool);
+
 } else {
-  DB_PATH = path.join(__dirname, '..', 'pyrolysis_erp.db');
-}
+  // ── SQLite Driver Initialization (Local Development) ─────────────────────────
+  const Database = require('better-sqlite3');
 
-if (!fs.existsSync(DB_PATH)) {
-  console.warn(`⚠️  SQLite DB not found at ${DB_PATH} — a new database will be created.`);
-}
+  let DB_PATH;
+  if (process.env.DB_PATH) {
+    DB_PATH = path.resolve(__dirname, '..', process.env.DB_PATH);
+  } else if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    DB_PATH = path.join(os.tmpdir(), 'pyrolysis_erp.db');
+  } else {
+    DB_PATH = path.join(__dirname, '..', 'pyrolysis_erp.db');
+  }
 
-// ── Open the database ──────────────────────────────────────────────────────────
-let _db;
-try {
-  _db = new Database(DB_PATH, { verbose: undefined });
-  // Performance pragmas
-  _db.pragma('journal_mode = WAL');
-  _db.pragma('foreign_keys = ON');
-  console.log(`✅ SQLite database opened: ${DB_PATH}`);
-  
-  // Synchronous schema initialization from database.sql
-  initSchema(_db);
-} catch (err) {
-  console.error('❌ Failed to open SQLite database:', err.message);
-  throw err;
+  if (!fs.existsSync(DB_PATH)) {
+    console.warn(`⚠️ SQLite DB not found at ${DB_PATH} — a new database will be created.`);
+  }
+
+  try {
+    _db = new Database(DB_PATH, { verbose: undefined });
+    _db.pragma('journal_mode = WAL');
+    _db.pragma('foreign_keys = ON');
+    console.log(`✅ SQLite database opened: ${DB_PATH}`);
+    initSqliteSchema(_db);
+  } catch (err) {
+    console.error('❌ Failed to open SQLite database:', err.message);
+    throw err;
+  }
 }
 
 /**
- * Ensures all tables from database.sql exist, migrations are applied,
- * and seed data (default users, settings, rates) is present.
+ * Initializes SQLite schema, migrations, and seed data (SQLite mode only).
  */
-function initSchema(rawDb) {
+function initSqliteSchema(rawDb) {
   try {
-    // 1. Check if base schema exists (users table)
     const userTable = rawDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get();
     
     if (!userTable) {
@@ -69,7 +101,6 @@ function initSchema(rawDb) {
       }
     }
 
-    // 2. Ensure incremental enterprise tables exist
     rawDb.exec(`
       CREATE TABLE IF NOT EXISTS customers (
           id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,6 +127,8 @@ function initSchema(rawDb) {
           igst           REAL    NOT NULL DEFAULT 0,
           total_amount   REAL    NOT NULL DEFAULT 0,
           payment_status TEXT    NOT NULL DEFAULT 'Pending',
+          booking_id     INTEGER,
+          order_ref      TEXT,
           created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
           updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP
       );
@@ -138,43 +171,22 @@ function initSchema(rawDb) {
       CREATE INDEX IF NOT EXISTS idx_cph_timestamp    ON commodity_price_history(timestamp);
     `);
 
-    // 3. Ensure commodity prices are seeded if empty
-    const priceCount = rawDb.prepare('SELECT COUNT(*) AS n FROM commodity_prices').get();
-    if (priceCount.n === 0) {
-      rawDb.prepare(`
-        INSERT OR IGNORE INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage)
-        VALUES (?, ?, ?, 'stable', 0)
-      `).run('Pyrolysis Oil', 500, 500);
-      rawDb.prepare(`
-        INSERT OR IGNORE INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage)
-        VALUES (?, ?, ?, 'stable', 0)
-      `).run('Carbon Black', 350, 350);
-      rawDb.prepare(`
-        INSERT OR IGNORE INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage)
-        VALUES (?, ?, ?, 'stable', 0)
-      `).run('Gas', 200, 200);
-      rawDb.prepare(`
-        INSERT OR IGNORE INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage)
-        VALUES (?, ?, ?, 'stable', 0)
-      `).run('Steel', 180, 180);
-    }
-
-    // 4. Ensure live_rates table is seeded if empty
+    // Ensure live_rates table is seeded if empty
     const liveRatesCount = rawDb.prepare('SELECT COUNT(*) AS n FROM live_rates').get();
-    if (liveRatesCount.n === 0) {
+    if (liveRatesCount && liveRatesCount.n === 0) {
       rawDb.prepare("INSERT OR IGNORE INTO live_rates (product_type, unit_price) VALUES ('Oil', 46.50)").run();
       rawDb.prepare("INSERT OR IGNORE INTO live_rates (product_type, unit_price) VALUES ('Carbon Black', 36.00)").run();
       rawDb.prepare("INSERT OR IGNORE INTO live_rates (product_type, unit_price) VALUES ('Steel', 26.50)").run();
     }
 
-    // 5. Ensure users table columns & roles
+    // Ensure users table columns & roles
     const userColumns = rawDb.prepare("PRAGMA table_info(users)").all();
     const hasIsActive = userColumns.some(c => c.name === 'is_active');
     if (!hasIsActive) {
       rawDb.prepare("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1").run();
     }
 
-    // 6. Ensure default seed users exist
+    // Ensure default seed users exist
     const bcrypt = require('bcryptjs');
     const defaultUsers = [
       ['Admin User', 'admin@pyrolysis.com', 'admin123', 'Admin'],
@@ -188,133 +200,141 @@ function initSchema(rawDb) {
       if (!existingU) {
         const hashed = bcrypt.hashSync(pass, 10);
         rawDb.prepare("INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)").run(name, email, hashed, role);
-        console.log(`✅ Seeded default user ${email} (${role})`);
       } else if (existingU.role !== role && (existingU.role === 'Worker' || existingU.role === 'Employee' || existingU.role === 'Customer')) {
         rawDb.prepare("UPDATE users SET role = ?, is_active = 1 WHERE id = ?").run(role, existingU.id);
       }
     }
 
-    // 8. Ensure bookings and invoices schema enhancements for full order lifecycle
-    try {
-      const bookingTableSql = rawDb.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='bookings'").get();
-      if (bookingTableSql && bookingTableSql.sql && (!bookingTableSql.sql.includes('order_ref') || bookingTableSql.sql.includes("CHECK (status IN ('Pending', 'Confirmed', 'Dispatched'"))) {
-        rawDb.exec('PRAGMA foreign_keys=OFF;');
-        rawDb.exec(`
-          CREATE TABLE bookings_migrated (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              order_ref TEXT UNIQUE,
-              user_id INTEGER NOT NULL,
-              product_type TEXT NOT NULL,
-              quantity REAL NOT NULL,
-              unit_price REAL NOT NULL DEFAULT 0,
-              taxable_amount REAL NOT NULL DEFAULT 0,
-              tax_amount REAL NOT NULL DEFAULT 0,
-              grand_total REAL NOT NULL DEFAULT 0,
-              payment_status TEXT NOT NULL DEFAULT 'Pending',
-              payment_method TEXT,
-              payment_reference TEXT,
-              payment_amount REAL DEFAULT 0,
-              payment_date DATETIME,
-              payment_verified_at DATETIME,
-              payment_verified_by INTEGER,
-              status TEXT NOT NULL DEFAULT 'Pending Payment',
-              invoice_id INTEGER,
-              invoice_number TEXT,
-              rejection_reason TEXT,
-              delivery_address TEXT,
-              notes TEXT,
-              created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-              updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-              FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL
-          );
-
-          INSERT INTO bookings_migrated (
-              id, order_ref, user_id, product_type, quantity, unit_price, taxable_amount, tax_amount, grand_total,
-              payment_status, payment_method, payment_reference, payment_amount, payment_date,
-              status, invoice_id, invoice_number, created_at, updated_at
-          )
-          SELECT 
-              id, 
-              '#BK-' || substr('0000' || id, -4, 4),
-              user_id, 
-              product_type, 
-              quantity, 
-              CASE WHEN quantity > 0 THEN total_price / quantity ELSE total_price END,
-              total_price,
-              ROUND(total_price * 0.18, 2),
-              ROUND(total_price * 1.18, 2),
-              CASE WHEN status IN ('Confirmed', 'Dispatched', 'Completed') THEN 'Paid' ELSE 'Pending' END,
-              'Bank Transfer / NEFT',
-              NULL,
-              ROUND(total_price * 1.18, 2),
-              created_at,
-              CASE 
-                WHEN status = 'Pending' THEN 'Pending Payment'
-                WHEN status = 'Confirmed' THEN 'Accepted'
-                WHEN status = 'Dispatched' THEN 'Shipped'
-                ELSE status
-              END,
-              NULL,
-              NULL,
-              created_at,
-              updated_at
-          FROM bookings;
-
-          DROP TABLE bookings;
-          ALTER TABLE bookings_migrated RENAME TO bookings;
-          CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings(user_id);
-          CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(status);
-          CREATE INDEX IF NOT EXISTS idx_bookings_ref ON bookings(order_ref);
-          PRAGMA foreign_keys=ON;
-        `);
-        console.log('✅ Migrated bookings table schema with separate payment & order lifecycle');
-      }
-
-      // Ensure invoices table has booking_id and order_ref
-      const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();
-      if (!invCols.some(c => c.name === 'booking_id')) {
-        rawDb.prepare("ALTER TABLE invoices ADD COLUMN booking_id INTEGER").run();
-      }
-      if (!invCols.some(c => c.name === 'order_ref')) {
-        rawDb.prepare("ALTER TABLE invoices ADD COLUMN order_ref TEXT").run();
-      }
-
-      // Ensure bookings table has stock_deducted and shipped_at
-      const bookingCols = rawDb.prepare("PRAGMA table_info(bookings)").all();
-      if (!bookingCols.some(c => c.name === 'stock_deducted')) {
-        rawDb.prepare("ALTER TABLE bookings ADD COLUMN stock_deducted INTEGER DEFAULT 0").run();
-      }
-      if (!bookingCols.some(c => c.name === 'shipped_at')) {
-        rawDb.prepare("ALTER TABLE bookings ADD COLUMN shipped_at DATETIME").run();
-      }
-    } catch (migErr) {
-      console.warn('Booking/Invoice schema migration note:', migErr.message);
+    // Ensure booking and invoice schema enhancements
+    const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();
+    if (!invCols.some(c => c.name === 'booking_id')) {
+      rawDb.prepare("ALTER TABLE invoices ADD COLUMN booking_id INTEGER").run();
+    }
+    if (!invCols.some(c => c.name === 'order_ref')) {
+      rawDb.prepare("ALTER TABLE invoices ADD COLUMN order_ref TEXT").run();
     }
 
-    console.log('✅ SQLite schema verification complete');
+    const bookingCols = rawDb.prepare("PRAGMA table_info(bookings)").all();
+    if (!bookingCols.some(c => c.name === 'stock_deducted')) {
+      rawDb.prepare("ALTER TABLE bookings ADD COLUMN stock_deducted INTEGER DEFAULT 0").run();
+    }
+    if (!bookingCols.some(c => c.name === 'shipped_at')) {
+      rawDb.prepare("ALTER TABLE bookings ADD COLUMN shipped_at DATETIME").run();
+    }
+
   } catch (err) {
-    console.error('❌ Schema initialization note:', err.message);
+    console.error('❌ SQLite schema initialization note:', err.message);
   }
 }
 
-// ── Detect statement type ──────────────────────────────────────────────────────
-const SELECT_RE = /^\s*(SELECT|WITH|PRAGMA)\b/i;
-const INSERT_RE = /^\s*INSERT\b/i;
-
-// ── Core execute wrapper ───────────────────────────────────────────────────────
 /**
- * Executes a SQL statement and returns results in the format that all
- * existing models and controllers expect:
+ * Ensures PostgreSQL compatibility functions (e.g. strftime) exist.
+ */
+async function initPgCompatibility(pool) {
+  try {
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION strftime(fmt text, ts timestamptz)
+      RETURNS text AS $$
+      BEGIN
+          IF fmt = '%Y-%m' THEN RETURN to_char(ts, 'YYYY-MM');
+          ELSIF fmt = '%Y-%m-%d' THEN RETURN to_char(ts, 'YYYY-MM-DD');
+          ELSIF fmt = '%Y' THEN RETURN to_char(ts, 'YYYY');
+          ELSIF fmt = '%m' THEN RETURN to_char(ts, 'MM');
+          ELSIF fmt = '%d' THEN RETURN to_char(ts, 'DD');
+          ELSE RETURN to_char(ts, 'YYYY-MM-DD HH24:MI:SS');
+          END IF;
+      END;
+      $$ LANGUAGE plpgsql IMMUTABLE;
+
+      CREATE OR REPLACE FUNCTION strftime(fmt text, d date)
+      RETURNS text AS $$
+      BEGIN
+          IF fmt = '%Y-%m' THEN RETURN to_char(d, 'YYYY-MM');
+          ELSIF fmt = '%Y-%m-%d' THEN RETURN to_char(d, 'YYYY-MM-DD');
+          ELSIF fmt = '%Y' THEN RETURN to_char(d, 'YYYY');
+          ELSIF fmt = '%m' THEN RETURN to_char(d, 'MM');
+          ELSIF fmt = '%d' THEN RETURN to_char(d, 'DD');
+          ELSE RETURN to_char(d, 'YYYY-MM-DD');
+          END IF;
+      END;
+      $$ LANGUAGE plpgsql IMMUTABLE;
+    `);
+  } catch (err) {
+    console.warn('⚠️ PG compatibility initialization note:', err.message);
+  }
+}
+
+/**
+ * Converts standard ? positional placeholders into PostgreSQL $1, $2, ... format.
+ */
+function convertSqlPlaceholders(sql) {
+  let paramIdx = 1;
+  return sql.replace(/\?/g, () => `$${paramIdx++}`);
+}
+
+/**
+ * Unified Database Execution Wrapper
+ * Executes SQL and returns results in the standard shape expected across all models:
  *   SELECT  → [rows]                          (array of row objects)
  *   INSERT  → [{ insertId, affectedRows }]
  *   UPDATE/
  *   DELETE  → [{ insertId: null, affectedRows }]
- *
- * Accepts ? placeholders (same as the old pg wrapper which auto-converted them).
- * params can be an array or left undefined.
  */
-function execute(sql, params = []) {
+async function execute(sql, params = []) {
+  if (isPostgres) {
+    if (_pgInitPromise) {
+      await _pgInitPromise;
+      _pgInitPromise = null;
+    }
+
+    let pgSql = convertSqlPlaceholders(sql.trim());
+    const isInsert = INSERT_RE.test(pgSql);
+    const isSelect = SELECT_RE.test(pgSql);
+
+    // If INSERT and doesn't already have RETURNING, automatically append RETURNING id
+    let appendedReturning = false;
+    if (isInsert && !/\bRETURNING\b/i.test(pgSql)) {
+      pgSql += ' RETURNING id';
+      appendedReturning = true;
+    }
+
+    try {
+      const res = await _pgPool.query(pgSql, params);
+
+      if (isSelect) {
+        return [res.rows];
+      }
+
+      if (isInsert) {
+        const insertId = res.rows.length > 0 && res.rows[0].id !== undefined
+          ? Number(res.rows[0].id)
+          : null;
+        return [{
+          insertId,
+          affectedRows: res.rowCount || 0,
+        }];
+      }
+
+      // UPDATE / DELETE / DDL
+      return [{
+        insertId: null,
+        affectedRows: res.rowCount || 0,
+      }];
+    } catch (err) {
+      // If table lacks an 'id' column on appended RETURNING, fallback without RETURNING id
+      if (appendedReturning && err.message && err.message.includes('column "id" does not exist')) {
+        const fallbackSql = convertSqlPlaceholders(sql.trim());
+        const fallbackRes = await _pgPool.query(fallbackSql, params);
+        return [{
+          insertId: null,
+          affectedRows: fallbackRes.rowCount || 0,
+        }];
+      }
+      throw err;
+    }
+  }
+
+  // ── SQLite Execution (Synchronous wrapped in Promise) ────────────────────────
   try {
     const stmt = _db.prepare(sql);
 
@@ -345,28 +365,41 @@ function execute(sql, params = []) {
 
 // ── Health check ───────────────────────────────────────────────────────────────
 async function testConnection() {
-  const [rows] = await execute("SELECT sqlite_version() AS version");
-  console.log(`✅ SQLite version: ${rows[0].version} | DB: ${DB_PATH}`);
+  if (isPostgres) {
+    const [rows] = await execute("SELECT version() AS version");
+    console.log(`✅ PostgreSQL version: ${rows[0]?.version}`);
+  } else {
+    const [rows] = await execute("SELECT sqlite_version() AS version");
+    console.log(`✅ SQLite version: ${rows[0]?.version}`);
+  }
 }
 
 // ── Graceful shutdown ──────────────────────────────────────────────────────────
 async function closePool() {
-  if (_db && _db.open) {
+  if (isPostgres && _pgPool) {
+    await _pgPool.end();
+    console.log('✅ PostgreSQL connection pool closed.');
+  } else if (_db && _db.open) {
     _db.close();
     console.log('✅ SQLite connection closed.');
   }
 }
 
-// ── Raw DB access (for migrations in server.js) ────────────────────────────────
+// ── Raw DB access (for SQLite migrations in server.js) ─────────────────────────
 function getRawDb() {
   return _db;
+}
+
+function isPostgresDriver() {
+  return isPostgres;
 }
 
 // ── Public interface ───────────────────────────────────────────────────────────
 module.exports = {
   execute,
-  query: execute,    // alias — some modules use db.query(...)
+  query: execute,
   testConnection,
   closePool,
   getRawDb,
-};
+  isPostgresDriver,
+};

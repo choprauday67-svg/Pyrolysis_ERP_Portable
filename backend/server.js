@@ -54,7 +54,7 @@ app.use('/api/users', require('./routes/userRoutes'));
 
 // ✅ HEALTH CHECK
 
-app.get('/api/health', (req, res) => res.json({ status: 'OK', routes: 'ACTIVE', db: 'SQLite' }));
+app.get('/api/health', (req, res) => res.json({ status: 'OK', routes: 'ACTIVE', db: db.isPostgresDriver() ? 'PostgreSQL' : 'SQLite' }));
 
 // ✅ Explicit marketTrends.js route to ensure static file is served
 app.get('/marketTrends.js', (req, res) => {
@@ -97,6 +97,7 @@ app.use((err, req, res, next) => {
 // ✅ SQLite Schema Migration — non-destructive, only adds missing tables/columns
 function ensureSchema() {
     const rawDb = db.getRawDb();
+    if (!rawDb) return; // In PostgreSQL mode, schema is managed via schema.pg.sql
 
     // ── Tables that may not exist in older SQLite databases ──────────────────
     rawDb.exec(`

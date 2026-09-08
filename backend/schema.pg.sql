@@ -1,23 +1,79 @@
 -- =============================================================================
 -- schema.pg.sql — Pyrolysis ERP PostgreSQL Schema
 -- =============================================================================
--- Run this file once to create all tables in a fresh PostgreSQL database.
+-- Matches current live SQLite schema, verified procurement lifecycle,
+-- automated GST invoicing, stock deduction on shipment, and modernized RBAC.
 -- Idempotent: uses IF NOT EXISTS / ON CONFLICT DO NOTHING.
 -- =============================================================================
 
--- ── Users ─────────────────────────────────────────────────────────────────────
+-- ── Compatibility Functions for SQLite-style strftime in PostgreSQL ──────────
+CREATE OR REPLACE FUNCTION strftime(fmt text, ts timestamptz)
+RETURNS text AS $$
+BEGIN
+    IF fmt = '%Y-%m' THEN
+        RETURN to_char(ts, 'YYYY-MM');
+    ELSIF fmt = '%Y-%m-%d' THEN
+        RETURN to_char(ts, 'YYYY-MM-DD');
+    ELSIF fmt = '%Y' THEN
+        RETURN to_char(ts, 'YYYY');
+    ELSIF fmt = '%m' THEN
+        RETURN to_char(ts, 'MM');
+    ELSIF fmt = '%d' THEN
+        RETURN to_char(ts, 'DD');
+    ELSE
+        RETURN to_char(ts, 'YYYY-MM-DD HH24:MI:SS');
+    END IF;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION strftime(fmt text, d date)
+RETURNS text AS $$
+BEGIN
+    IF fmt = '%Y-%m' THEN
+        RETURN to_char(d, 'YYYY-MM');
+    ELSIF fmt = '%Y-%m-%d' THEN
+        RETURN to_char(d, 'YYYY-MM-DD');
+    ELSIF fmt = '%Y' THEN
+        RETURN to_char(d, 'YYYY');
+    ELSIF fmt = '%m' THEN
+        RETURN to_char(d, 'MM');
+    ELSIF fmt = '%d' THEN
+        RETURN to_char(d, 'DD');
+    ELSE
+        RETURN to_char(d, 'YYYY-MM-DD');
+    END IF;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+-- ── 1. Users ──────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS users (
     id         SERIAL PRIMARY KEY,
     name       TEXT        NOT NULL,
     email      TEXT        UNIQUE NOT NULL,
     password   TEXT        NOT NULL,
-    role       TEXT        NOT NULL DEFAULT 'Worker'
-                           CHECK (role IN ('Admin', 'Worker', 'Customer')),
+    role       TEXT        NOT NULL DEFAULT 'Buyer'
+                           CHECK (role IN ('Admin', 'Production Employee', 'Accountant', 'Buyer', 'Employee', 'Worker', 'Customer')),
+    is_active  INTEGER     NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_role  ON users(role);
 
--- ── Suppliers ─────────────────────────────────────────────────────────────────
+-- ── 2. Customers Directory ───────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS customers (
+    id         SERIAL PRIMARY KEY,
+    name       TEXT        NOT NULL,
+    gst_number TEXT        NOT NULL UNIQUE,
+    address    TEXT        NOT NULL,
+    phone      TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+CREATE INDEX IF NOT EXISTS idx_customers_gst  ON customers(gst_number);
+
+-- ── 3. Suppliers ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS suppliers (
     id         SERIAL PRIMARY KEY,
     name       TEXT        NOT NULL,
@@ -28,12 +84,90 @@ CREATE TABLE IF NOT EXISTS suppliers (
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_name ON suppliers(name);
 
--- ── Inventory (Tyre Input / Raw Material) ────────────────────────────────────
+-- ── 4. Invoices ──────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS invoices (
+    id             SERIAL PRIMARY KEY,
+    invoice_number TEXT          NOT NULL UNIQUE,
+    customer_id    INTEGER       REFERENCES customers(id) ON DELETE SET NULL,
+    customer_name  TEXT          NOT NULL,
+    gst_number     TEXT          NOT NULL,
+    address        TEXT          NOT NULL,
+    phone          TEXT,
+    invoice_date   TIMESTAMPTZ   NOT NULL,
+    taxable_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+    cgst           NUMERIC(14,2) NOT NULL DEFAULT 0,
+    sgst           NUMERIC(14,2) NOT NULL DEFAULT 0,
+    igst           NUMERIC(14,2) NOT NULL DEFAULT 0,
+    total_amount   NUMERIC(14,2) NOT NULL DEFAULT 0,
+    payment_status TEXT          NOT NULL DEFAULT 'Pending',
+    booking_id     INTEGER,
+    order_ref      TEXT,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_invoices_date     ON invoices(invoice_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_status   ON invoices(payment_status);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_booking  ON invoices(booking_id);
+
+-- ── 5. Invoice Items ─────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS invoice_items (
+    id                  SERIAL PRIMARY KEY,
+    invoice_id          INTEGER       NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    product_description TEXT          NOT NULL,
+    quantity            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    rate                NUMERIC(12,2) NOT NULL DEFAULT 0,
+    taxable_amount      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    cgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
+    sgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
+    igst                NUMERIC(14,2) NOT NULL DEFAULT 0,
+    total_amount        NUMERIC(14,2) NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
+
+-- ── 6. Customer Bookings (Procurement Orders Lifecycle) ──────────────────────
+CREATE TABLE IF NOT EXISTS bookings (
+    id                  SERIAL PRIMARY KEY,
+    order_ref           TEXT          UNIQUE,
+    user_id             INTEGER       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_type        TEXT          NOT NULL,
+    quantity            NUMERIC(12,2) NOT NULL,
+    unit_price          NUMERIC(12,2) NOT NULL DEFAULT 0,
+    taxable_amount      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    tax_amount          NUMERIC(14,2) NOT NULL DEFAULT 0,
+    grand_total         NUMERIC(14,2) NOT NULL DEFAULT 0,
+    payment_status      TEXT          NOT NULL DEFAULT 'Pending'
+                                      CHECK (payment_status IN ('Pending', 'Pending Verification', 'Paid', 'Failed', 'Refunded')),
+    payment_method      TEXT,
+    payment_reference   TEXT,
+    payment_amount      NUMERIC(14,2) DEFAULT 0,
+    payment_date        TIMESTAMPTZ,
+    payment_verified_at TIMESTAMPTZ,
+    payment_verified_by INTEGER       REFERENCES users(id) ON DELETE SET NULL,
+    status              TEXT          NOT NULL DEFAULT 'Pending Payment'
+                                      CHECK (status IN ('Pending Payment', 'Pending Approval', 'Accepted', 'Processing', 'Shipped', 'Completed', 'Rejected', 'Cancelled', 'Pending', 'Confirmed', 'Dispatched')),
+    invoice_id          INTEGER       REFERENCES invoices(id) ON DELETE SET NULL,
+    invoice_number      TEXT,
+    rejection_reason    TEXT,
+    delivery_address    TEXT,
+    notes               TEXT,
+    stock_deducted      INTEGER       NOT NULL DEFAULT 0,
+    shipped_at          TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_user           ON bookings(user_id);
+CREATE INDEX IF NOT EXISTS idx_bookings_status         ON bookings(status);
+CREATE INDEX IF NOT EXISTS idx_bookings_payment_status ON bookings(payment_status);
+CREATE INDEX IF NOT EXISTS idx_bookings_order_ref      ON bookings(order_ref);
+CREATE INDEX IF NOT EXISTS idx_bookings_invoice_id     ON bookings(invoice_id);
+
+-- ── 7. Inventory (Tyre Intake / Raw Materials) ──────────────────────────────
 CREATE TABLE IF NOT EXISTS inventory (
     id          SERIAL PRIMARY KEY,
     supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
     weight      NUMERIC(12,2) NOT NULL,
-    type        TEXT          NOT NULL CHECK (type IN ('Truck', 'Car', 'Mixed')),
+    type        TEXT          NOT NULL,
     date        DATE          NOT NULL,
     created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
@@ -41,7 +175,7 @@ CREATE TABLE IF NOT EXISTS inventory (
 CREATE INDEX IF NOT EXISTS idx_inventory_date     ON inventory(date);
 CREATE INDEX IF NOT EXISTS idx_inventory_supplier ON inventory(supplier_id);
 
--- ── Production Batches ────────────────────────────────────────────────────────
+-- ── 8. Production Batches ────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS batches (
     id             SERIAL PRIMARY KEY,
     batch_number   TEXT,
@@ -61,11 +195,10 @@ CREATE TABLE IF NOT EXISTS batches (
 CREATE INDEX IF NOT EXISTS idx_batches_date   ON batches(date);
 CREATE INDEX IF NOT EXISTS idx_batches_status ON batches(status);
 
--- ── Sales (Dispatch Records) ──────────────────────────────────────────────────
+-- ── 9. Sales (Dispatch Records) ──────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sales (
     id             SERIAL PRIMARY KEY,
-    product_type   TEXT          NOT NULL
-                                 CHECK (product_type IN ('Oil', 'Carbon Black', 'Steel', 'Steel Wire', 'Gas', 'Energy Recovery')),
+    product_type   TEXT          NOT NULL,
     quantity       NUMERIC(12,2) NOT NULL,
     price_per_unit NUMERIC(12,2) NOT NULL,
     buyer          TEXT          NOT NULL,
@@ -76,11 +209,10 @@ CREATE TABLE IF NOT EXISTS sales (
 CREATE INDEX IF NOT EXISTS idx_sales_date  ON sales(date);
 CREATE INDEX IF NOT EXISTS idx_sales_buyer ON sales(buyer);
 
--- ── Expenses ──────────────────────────────────────────────────────────────────
+-- ── 10. Expenses ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS expenses (
     id         SERIAL PRIMARY KEY,
-    type       TEXT          NOT NULL
-               CHECK (type IN ('Transport', 'Labor', 'Electricity', 'Maintenance', 'Other')),
+    type       TEXT          NOT NULL,
     amount     NUMERIC(14,2) NOT NULL,
     date       DATE          NOT NULL,
     created_at TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
@@ -88,91 +220,24 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
 
--- ── System Settings ───────────────────────────────────────────────────────────
+-- ── 11. System Settings & Plant Limits ───────────────────────────────────────
 CREATE TABLE IF NOT EXISTS settings (
     setting_key   TEXT PRIMARY KEY,
     setting_value TEXT        NOT NULL,
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ── Live Market Rates ─────────────────────────────────────────────────────────
+-- ── 12. Live Market Rates ────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS live_rates (
-    product_type TEXT          PRIMARY KEY
-                               CHECK (product_type IN ('Oil', 'Carbon Black', 'Steel')),
+    product_type TEXT          PRIMARY KEY,
     unit_price   NUMERIC(12,2) NOT NULL,
     updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
--- ── Customer Bookings ─────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS bookings (
-    id           SERIAL PRIMARY KEY,
-    user_id      INTEGER       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    product_type TEXT          NOT NULL
-                               CHECK (product_type IN ('Oil', 'Carbon Black', 'Steel')),
-    quantity     NUMERIC(12,2) NOT NULL,
-    total_price  NUMERIC(14,2) NOT NULL,
-    status       TEXT          NOT NULL DEFAULT 'Pending'
-                               CHECK (status IN ('Pending', 'Confirmed', 'Dispatched', 'Completed', 'Cancelled')),
-    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_booking_user   ON bookings(user_id);
-CREATE INDEX IF NOT EXISTS idx_booking_status ON bookings(status);
-
--- ── Customers ─────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS customers (
-    id         SERIAL PRIMARY KEY,
-    name       TEXT        NOT NULL,
-    gst_number TEXT        NOT NULL UNIQUE,
-    address    TEXT        NOT NULL,
-    phone      TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- ── Invoices ──────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS invoices (
-    id             SERIAL PRIMARY KEY,
-    invoice_number TEXT          NOT NULL UNIQUE,
-    customer_id    INTEGER       REFERENCES customers(id) ON DELETE SET NULL,
-    customer_name  TEXT          NOT NULL,
-    gst_number     TEXT          NOT NULL,
-    address        TEXT          NOT NULL,
-    phone          TEXT,
-    invoice_date   TIMESTAMPTZ   NOT NULL,
-    taxable_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
-    cgst           NUMERIC(14,2) NOT NULL DEFAULT 0,
-    sgst           NUMERIC(14,2) NOT NULL DEFAULT 0,
-    igst           NUMERIC(14,2) NOT NULL DEFAULT 0,
-    total_amount   NUMERIC(14,2) NOT NULL DEFAULT 0,
-    payment_status TEXT          NOT NULL DEFAULT 'Pending',
-    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-    updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_invoices_date   ON invoices(invoice_date);
-CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(payment_status);
-CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
-
--- ── Invoice Items ─────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS invoice_items (
-    id                  SERIAL PRIMARY KEY,
-    invoice_id          INTEGER       NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-    product_description TEXT          NOT NULL,
-    quantity            NUMERIC(12,2) NOT NULL DEFAULT 0,
-    rate                NUMERIC(12,2) NOT NULL DEFAULT 0,
-    taxable_amount      NUMERIC(14,2) NOT NULL DEFAULT 0,
-    cgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
-    sgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
-    igst                NUMERIC(14,2) NOT NULL DEFAULT 0,
-    total_amount        NUMERIC(14,2) NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
-
--- ── Commodity Market Prices ───────────────────────────────────────────────────
+-- ── 13. Commodity Market Prices ──────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS commodity_prices (
     id                SERIAL PRIMARY KEY,
-    commodity         TEXT          NOT NULL UNIQUE
-                                    CHECK (commodity IN ('Pyrolysis Oil', 'Carbon Black', 'Gas', 'Steel')),
+    commodity         TEXT          NOT NULL UNIQUE,
     current_price     NUMERIC(12,2) NOT NULL DEFAULT 0,
     previous_price    NUMERIC(12,2) NOT NULL DEFAULT 0,
     trend_direction   TEXT          NOT NULL DEFAULT 'stable'
@@ -182,11 +247,10 @@ CREATE TABLE IF NOT EXISTS commodity_prices (
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
--- ── Commodity Price History ───────────────────────────────────────────────────
+-- ── 14. Commodity Price History (Telemetry) ──────────────────────────────────
 CREATE TABLE IF NOT EXISTS commodity_price_history (
     id        SERIAL PRIMARY KEY,
-    commodity TEXT          NOT NULL
-              CHECK (commodity IN ('Pyrolysis Oil', 'Carbon Black', 'Gas', 'Steel')),
+    commodity TEXT          NOT NULL,
     price     NUMERIC(12,2) NOT NULL,
     timestamp TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     FOREIGN KEY (commodity) REFERENCES commodity_prices(commodity) ON DELETE CASCADE
@@ -195,15 +259,13 @@ CREATE INDEX IF NOT EXISTS idx_cph_commodity_ts ON commodity_price_history(commo
 CREATE INDEX IF NOT EXISTS idx_cph_timestamp    ON commodity_price_history(timestamp DESC);
 
 -- =============================================================================
--- Seed data (idempotent)
+-- Base Seed Data (idempotent, only applies if empty)
 -- =============================================================================
 
--- Default admin user (password: admin123)
-INSERT INTO users (name, email, password, role)
-VALUES ('Admin User', 'admin@pyrolysis.com', '$2b$10$hvwH2cSirbOzGxE95JxRZeZKktjqJR8HiMfFL4Fe8PbzzSV1Tmt0G', 'Admin')
+INSERT INTO users (name, email, password, role, is_active)
+VALUES ('Admin User', 'admin@pyrolysis.com', '$2b$10$hvwH2cSirbOzGxE95JxRZeZKktjqJR8HiMfFL4Fe8PbzzSV1Tmt0G', 'Admin', 1)
 ON CONFLICT (email) DO NOTHING;
 
--- System settings
 INSERT INTO settings (setting_key, setting_value) VALUES
     ('TYRE_LIMIT',    '1000'),
     ('OIL_LIMIT',     '500'),
@@ -213,14 +275,12 @@ INSERT INTO settings (setting_key, setting_value) VALUES
     ('STEEL_PRICE',   '30.00')
 ON CONFLICT (setting_key) DO NOTHING;
 
--- Live rates
 INSERT INTO live_rates (product_type, unit_price) VALUES
-    ('Oil',          0.85),
-    ('Carbon Black', 0.50),
-    ('Steel',        0.30)
+    ('Oil',          46.50),
+    ('Carbon Black', 36.00),
+    ('Steel',        26.50)
 ON CONFLICT (product_type) DO NOTHING;
 
--- Commodity prices (base prices for market simulation)
 INSERT INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage) VALUES
     ('Pyrolysis Oil', 500.00, 500.00, 'stable', 0),
     ('Carbon Black',  350.00, 350.00, 'stable', 0),
