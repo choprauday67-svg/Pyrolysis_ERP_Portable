@@ -107,7 +107,7 @@ const enforcePageAuth = (allowedRoles = []) => {
 };
 
 /**
- * Build the top navigation bar based on current user role.
+ * Build the navigation based on current user role (Left Sidebar for Admin).
  */
 const buildNav = () => {
   const role = getUserRole();
@@ -117,6 +117,9 @@ const buildNav = () => {
   if (!role) {
     if (header) header.style.display = 'none';
     if (nav) nav.innerHTML = '';
+    document.body.classList.remove('has-sidebar');
+    const oldSidebar = document.getElementById('biz-admin-sidebar');
+    if (oldSidebar) oldSidebar.remove();
     return;
   }
 
@@ -124,65 +127,181 @@ const buildNav = () => {
     header.style.display = 'flex';
   }
 
-  if (nav) {
+  let displayName = role;
+  const userStr = localStorage.getItem('user');
+  if (userStr) {
+    try {
+      const u = JSON.parse(userStr);
+      if (u && (u.name || u.email)) {
+        displayName = u.name || u.email.split('@')[0];
+      }
+    } catch (_) {}
+  }
+
+  const badgeStyle = role === 'Admin' 
+    ? 'background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);' 
+    : role === 'Accountant'
+    ? 'background:rgba(217,140,43,0.2);color:#fbbf24;border:1px solid rgba(217,140,43,0.4);'
+    : 'background:rgba(31,170,107,0.2);color:#6ee7b7;border:1px solid rgba(31,170,107,0.4);';
+
+  // ── Admin Left Sidebar Navigation ──────────────────────────────────────────
+  if (role === 'Admin') {
+    document.body.classList.add('has-sidebar');
+
     const cur = window.location.pathname;
     const curHash = window.location.hash;
 
+    const isLinkActive = (href) => {
+      if (href.startsWith('javascript:')) return false;
+      if (href.includes('#')) {
+        const [path, h] = href.split('#');
+        const isPath = (path === '/' && (cur === '/' || cur === '' || cur === '/index.html')) || cur === path;
+        return isPath && curHash === '#' + h;
+      }
+      if (href === '/') {
+        const isRoot = cur === '/' || cur === '' || cur === '/index.html';
+        return isRoot && (!curHash || curHash === '#' || curHash === '');
+      }
+      return cur === href || (href !== '/' && cur.startsWith(href));
+    };
+
+    const ICONS = {
+      dashboard: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>`,
+      procurement: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`,
+      plantOperations: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/></svg>`,
+      invoices: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+      customers: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+      analytics: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`,
+      users: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+      pricing: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`,
+      settings: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`
+    };
+
+    const adminNavGroups = [
+      {
+        heading: 'MAIN',
+        items: [
+          { href: '/', label: 'Dashboard', icon: ICONS.dashboard }
+        ]
+      },
+      {
+        heading: 'OPERATIONS',
+        items: [
+          { href: '/#admin-orders-section', label: 'Procurement Orders', icon: ICONS.procurement },
+          { href: '/reports.html', label: 'Plant Operations', icon: ICONS.plantOperations }
+        ]
+      },
+      {
+        heading: 'FINANCE',
+        items: [
+          { href: '/invoice.html', label: 'Invoices', icon: ICONS.invoices },
+          { href: '/customers.html', label: 'Customers', icon: ICONS.customers }
+        ]
+      },
+      {
+        heading: 'MANAGEMENT',
+        items: [
+          { href: '/analytics.html', label: 'Analytics', icon: ICONS.analytics },
+          { href: '/users.html', label: 'Users', icon: ICONS.users },
+          { href: 'javascript:window.bizHelpers.openPricingModal();', label: 'Pricing', icon: ICONS.pricing },
+          { href: 'javascript:window.bizHelpers.openSettingsModal();', label: 'Settings', icon: ICONS.settings }
+        ]
+      }
+    ];
+
+    let sidebar = document.getElementById('biz-admin-sidebar');
+    if (!sidebar) {
+      sidebar = document.createElement('aside');
+      sidebar.id = 'biz-admin-sidebar';
+      sidebar.className = 'biz-sidebar';
+      document.body.prepend(sidebar);
+    }
+
+    let sidebarHtml = `
+      <div class="sidebar-brand">
+        <a href="/" style="display: flex; align-items: center; gap: 8px; text-decoration: none; color: #fff;">
+          <img src="/assets/logo.png" alt="Logo" style="height: 24px; object-fit: contain; background: #fff; padding: 2px 4px; border-radius: 4px; flex-shrink: 0;">
+          <div style="line-height: 1.15;">
+            <div style="font-size: 0.82rem; font-weight: 800; letter-spacing: 0.02em; color: #f8fafc;">HARIT MANGAL</div>
+            <div style="font-size: 0.68rem; font-weight: 500; color: var(--text-dim); letter-spacing: 0.05em;">INDUSTRIES</div>
+          </div>
+        </a>
+      </div>
+      <nav class="sidebar-nav">
+    `;
+
+    adminNavGroups.forEach(group => {
+      sidebarHtml += `<div class="sidebar-group-title">${group.heading}</div>`;
+      group.items.forEach(link => {
+        const active = isLinkActive(link.href);
+        sidebarHtml += `
+          <a href="${link.href}" class="sidebar-link ${active ? 'active' : ''}">
+            <span class="sidebar-icon">${link.icon}</span>
+            <span class="sidebar-label">${link.label}</span>
+          </a>
+        `;
+      });
+    });
+
+    sidebarHtml += `
+      </nav>
+      <div class="sidebar-footer">
+        <div style="font-size: 0.66rem; color: #475569; padding: 8px 12px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center;">
+          <span>Pyrolysis ERP v2.4</span>
+          <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #1FAA6B;"></span>
+        </div>
+      </div>
+    `;
+
+    sidebar.innerHTML = sidebarHtml;
+
+    // Update active class on hashchange
+    window.addEventListener('hashchange', () => {
+      sidebar.querySelectorAll('.sidebar-link').forEach(a => {
+        const href = a.getAttribute('href');
+        if (href) {
+          a.classList.toggle('active', isLinkActive(href));
+        }
+      });
+    });
+
+    // Smooth scroll if clicking on procurement orders on the dashboard
+    const procLink = sidebar.querySelector('a[href="/#admin-orders-section"]');
+    if (procLink && (cur === '/' || cur === '' || cur === '/index.html')) {
+      procLink.onclick = (e) => {
+        const el = document.getElementById('admin-orders-section');
+        if (el) {
+          e.preventDefault();
+          el.scrollIntoView({ behavior: 'smooth' });
+          history.replaceState(null, null, '#admin-orders-section');
+          window.dispatchEvent(new Event('hashchange'));
+        }
+      };
+    }
+
+    if (nav) {
+      nav.innerHTML = `
+        <span style="margin-left:auto;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;${badgeStyle}">
+          ${displayName} <span style="opacity:0.75;font-weight:400;">(${role})</span>
+        </span>
+        <button onclick="localStorage.removeItem('token');localStorage.removeItem('user');window.location.href='/';" style="margin-left:6px;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;background:rgba(255,255,255,0.08);color:var(--text-dim);border:1px solid var(--border);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;">Sign Out</button>
+      `;
+    }
+
+    return;
+  }
+
+  // ── Other Non-Admin Roles ──────────────────────────────────────────────────
+  document.body.classList.remove('has-sidebar');
+  const existingSidebar = document.getElementById('biz-admin-sidebar');
+  if (existingSidebar) existingSidebar.remove();
+
+  if (nav) {
+    const cur = window.location.pathname;
+    const curHash = window.location.hash;
     let html = '';
 
-    if (role === 'Admin') {
-      // Visually organized enterprise navigation
-      const navSections = [
-        {
-          items: [
-            { href: '/', label: 'Dashboard' }
-          ]
-        },
-        {
-          label: 'Sales & Finance',
-          items: [
-            { href: '/invoice.html', label: 'Invoices' },
-            { href: '/customers.html', label: 'Customers' },
-            { href: '/analytics.html', label: 'Analytics' }
-          ]
-        },
-        {
-          label: 'Stock & Operations',
-          items: [
-            { href: '/reports.html#factory-logs', label: 'Factory Logs' },
-            { href: '/reports.html#tyre-stock', label: 'Tyre Stock' },
-            { href: '/reports.html#sale-records', label: 'Sale Tyre Records' },
-            { href: '/reports.html#expenses', label: 'Expenses' },
-            { href: '/reports.html', label: 'Reports' }
-          ]
-        },
-        {
-          label: 'Admin & Settings',
-          items: [
-            { href: '/users.html', label: 'Users' },
-            { href: 'javascript:window.bizHelpers.openPricingModal();', label: '💰 Pricing' },
-            { href: 'javascript:window.bizHelpers.openSettingsModal();', label: '⚙️ Settings' }
-          ]
-        }
-      ];
-
-      html = navSections.map((sec, secIdx) => {
-        const itemsHtml = sec.items.map(link => {
-          let active = false;
-          if (link.href.includes('#') && !link.href.startsWith('javascript:')) {
-            const [path, h] = link.href.split('#');
-            active = (cur === path || (path === '/' && (cur === '' || cur === '/'))) && curHash === '#' + h;
-          } else if (!link.href.startsWith('javascript:')) {
-            active = (cur === link.href || (link.href !== '/' && cur.startsWith(link.href))) && (!curHash || link.href.includes(curHash));
-          }
-          return `<a class="${active ? 'active' : ''}" href="${link.href}">${link.label}</a>`;
-        }).join('');
-
-        const divider = secIdx > 0 ? `<span style="width:1px;height:16px;background:rgba(255,255,255,0.12);margin:0 4px;display:inline-block;vertical-align:middle;"></span>` : '';
-        return `${divider}${itemsHtml}`;
-      }).join('');
-
-    } else if (role === 'Accountant') {
+    if (role === 'Accountant') {
       const links = [
         { href: '/invoice.html',   label: 'Invoices' },
         { href: '/customers.html', label: 'Customers' },
@@ -217,35 +336,16 @@ const buildNav = () => {
       html = links.map(link => `<a class="active" href="${link.href}">${link.label}</a>`).join('');
     }
 
-    let displayName = role;
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      try {
-        const u = JSON.parse(userStr);
-        if (u && (u.name || u.email)) {
-          displayName = u.name || u.email.split('@')[0];
-        }
-      } catch (_) {}
-    }
-
-    const badgeStyle = role === 'Admin' 
-      ? 'background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);' 
-      : role === 'Accountant'
-      ? 'background:rgba(168,85,247,0.2);color:#d8b4fe;border:1px solid rgba(168,85,247,0.4);'
-      : role === 'Production Employee' 
-      ? 'background:rgba(59,130,246,0.2);color:#93c5fd;border:1px solid rgba(59,130,246,0.4);'
-      : 'background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);';
-
-    html += `<span style="margin-left:auto;padding:4px 12px;border-radius:999px;font-size:0.78rem;font-weight:600;display:inline-flex;align-items:center;gap:6px;${badgeStyle}">🏢 ${displayName} <span style="opacity:0.75;font-weight:400;">(${role})</span></span>`;
-    html += `<button onclick="localStorage.removeItem('token');localStorage.removeItem('user');window.location.href='/';" style="margin-left:8px;padding:4px 12px;border-radius:999px;font-size:0.78rem;font-weight:600;background:rgba(255,255,255,0.08);color:var(--text-dim);border:1px solid var(--border);cursor:pointer;display:inline-flex;align-items:center;gap:4px;">🚪 Sign Out</button>`;
+    html += `<span style="margin-left:auto;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;${badgeStyle}">${displayName} <span style="opacity:0.75;font-weight:400;">(${role})</span></span>`;
+    html += `<button onclick="localStorage.removeItem('token');localStorage.removeItem('user');window.location.href='/';" style="margin-left:4px;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;background:rgba(255,255,255,0.08);color:var(--text-dim);border:1px solid var(--border);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;">Sign Out</button>`;
 
     nav.innerHTML = html;
   }
 
-  // Update header branding
+  // Update header branding for non-sidebar views
   const brandLink = document.querySelector('header div a');
   if (brandLink) {
-    brandLink.innerHTML = '<span style="display:inline-flex;align-items:center;gap:10px;"><img src="/assets/logo.png" alt="Logo" style="height:28px;object-fit:contain;vertical-align:middle;background:#fff;padding:2px 6px;border-radius:6px;"> <strong>HARIT MANGAL</strong> <span style="font-weight:400;color:var(--text-dim);">INDUSTRIES</span></span>';
+    brandLink.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;"><img src="/assets/logo.png" alt="Logo" style="height:22px;object-fit:contain;vertical-align:middle;background:#fff;padding:1px 4px;border-radius:4px;"> <strong style="font-size:0.88rem;letter-spacing:-0.01em;">HARIT MANGAL</strong> <span style="font-weight:400;color:var(--text-dim);font-size:0.78rem;">INDUSTRIES</span></span>';
   }
 };
 
@@ -350,7 +450,7 @@ const openPricingModal = async () => {
           </div>
         </div>
 
-        <button type="submit" id="save-pricing-btn" style="width:100%;padding:11px;background:linear-gradient(135deg,#f59e0b 0%,#d97706 100%);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:0.9rem;cursor:pointer;">
+        <button type="submit" id="save-pricing-btn" style="width:100%;padding:11px;background:linear-gradient(135deg,#1FAA6B 0%,#158855 100%);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:0.9rem;cursor:pointer;">
           💾 Save &amp; Publish Live Rates
         </button>
       </form>
@@ -475,7 +575,7 @@ const openSettingsModal = async () => {
           </div>
         </div>
 
-        <button type="submit" id="save-settings-submit-btn" style="width:100%;padding:11px;background:linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:0.9rem;cursor:pointer;">
+        <button type="submit" id="save-settings-submit-btn" style="width:100%;padding:11px;background:linear-gradient(135deg, #1FAA6B 0%, #158855 100%);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:0.9rem;cursor:pointer;">
           💾 Save Operational Limits
         </button>
       </form>

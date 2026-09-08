@@ -28,7 +28,13 @@ const staticRoot = path.join(__dirname, '../frontend');
 console.log('🔧 Static root set to:', staticRoot, 'exists:', fs.existsSync(staticRoot));
 
 // ✅ API ROUTES (must be registered before static and fallback)
-app.use('/api/auth', require('./routes/authRoutes'));
+const authRoutes = require('./routes/authRoutes');
+const { registerUser, loginUser } = require('./controllers/authController');
+
+app.use('/api/auth', authRoutes);
+app.use('/api', authRoutes);
+app.post('/register', registerUser);
+app.post('/login', loginUser);
 app.use('/api/suppliers', require('./routes/supplierRoutes'));
 app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/rates', require('./routes/ratesRoutes'));
@@ -258,11 +264,94 @@ function ensureSchema() {
             rawDb.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('COMPANY_GST', '23AAACH7400M1ZZ')").run();
             console.log('✅ Synchronized Harit Mangal Industries firm settings in database');
         }
+
+        // Migrate bookings table for separate payment and order lifecycle
+        const bookingTableSql = rawDb.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='bookings'").get();
+        if (bookingTableSql && bookingTableSql.sql && (!bookingTableSql.sql.includes('order_ref') || bookingTableSql.sql.includes("CHECK (status IN ('Pending', 'Confirmed', 'Dispatched'"))) {
+            rawDb.exec('PRAGMA foreign_keys=OFF;');
+            rawDb.exec(`
+              CREATE TABLE bookings_migrated (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  order_ref TEXT UNIQUE,
+                  user_id INTEGER NOT NULL,
+                  product_type TEXT NOT NULL,
+                  quantity REAL NOT NULL,
+                  unit_price REAL NOT NULL DEFAULT 0,
+                  taxable_amount REAL NOT NULL DEFAULT 0,
+                  tax_amount REAL NOT NULL DEFAULT 0,
+                  grand_total REAL NOT NULL DEFAULT 0,
+                  payment_status TEXT NOT NULL DEFAULT 'Pending',
+                  payment_method TEXT,
+                  payment_reference TEXT,
+                  payment_amount REAL DEFAULT 0,
+                  payment_date DATETIME,
+                  payment_verified_at DATETIME,
+                  payment_verified_by INTEGER,
+                  status TEXT NOT NULL DEFAULT 'Pending Payment',
+                  invoice_id INTEGER,
+                  invoice_number TEXT,
+                  rejection_reason TEXT,
+                  delivery_address TEXT,
+                  notes TEXT,
+                  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                  FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL
+              );
+
+              INSERT INTO bookings_migrated (
+                  id, order_ref, user_id, product_type, quantity, unit_price, taxable_amount, tax_amount, grand_total,
+                  payment_status, payment_method, payment_reference, payment_amount, payment_date,
+                  status, invoice_id, invoice_number, created_at, updated_at
+              )
+              SELECT 
+                  id, 
+                  '#BK-' || substr('0000' || id, -4, 4),
+                  user_id, 
+                  product_type, 
+                  quantity, 
+                  CASE WHEN quantity > 0 THEN total_price / quantity ELSE total_price END,
+                  total_price,
+                  ROUND(total_price * 0.18, 2),
+                  ROUND(total_price * 1.18, 2),
+                  CASE WHEN status IN ('Confirmed', 'Dispatched', 'Completed') THEN 'Paid' ELSE 'Pending' END,
+                  'Bank Transfer / NEFT',
+                  NULL,
+                  ROUND(total_price * 1.18, 2),
+                  created_at,
+                  CASE 
+                    WHEN status = 'Pending' THEN 'Pending Payment'
+                    WHEN status = 'Confirmed' THEN 'Accepted'
+                    WHEN status = 'Dispatched' THEN 'Shipped'
+                    ELSE status
+                  END,
+                  NULL,
+                  NULL,
+                  created_at,
+                  updated_at
+              FROM bookings;
+
+              DROP TABLE bookings;
+              ALTER TABLE bookings_migrated RENAME TO bookings;
+              CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings(user_id);
+              CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(status);
+              CREATE INDEX IF NOT EXISTS idx_bookings_ref ON bookings(order_ref);
+              PRAGMA foreign_keys=ON;
+            `);
+            console.log('✅ Migrated bookings table schema with separate payment & order lifecycle');
+        }
+
+        // Ensure invoices table has booking_id and order_ref
+        const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();
+        if (!invCols.some(c => c.name === 'booking_id')) {
+            rawDb.prepare("ALTER TABLE invoices ADD COLUMN booking_id INTEGER").run();
+        }
+        if (!invCols.some(c => c.name === 'order_ref')) {
+            rawDb.prepare("ALTER TABLE invoices ADD COLUMN order_ref TEXT").run();
+        }
     } catch (err) {
-        console.warn('User role migration note:', err.message);
+        console.warn('User/Booking role migration note:', err.message);
     }
-
-
 
     console.log('✅ SQLite schema migration complete');
 }

@@ -33,10 +33,10 @@
       height: 3px;
       border-radius: var(--radius) var(--radius) 0 0;
     }
-    .an-kpi.revenue::before { background: linear-gradient(90deg,#3a8dff,#6cb4ff); }
-    .an-kpi.cost::before    { background: linear-gradient(90deg,#f5a623,#ffcd6e); }
-    .an-kpi.profit::before  { background: linear-gradient(90deg,#2cc281,#57e4a8); }
-    .an-kpi.margin::before  { background: linear-gradient(90deg,#a855f7,#d8a4ff); }
+    .an-kpi.revenue::before { background: linear-gradient(90deg,#D98C2B,#fbbf24); }
+    .an-kpi.cost::before    { background: linear-gradient(90deg,#64748b,#94a3b8); }
+    .an-kpi.profit::before  { background: linear-gradient(90deg,#1FAA6B,#34d399); }
+    .an-kpi.margin::before  { background: linear-gradient(90deg,#1FAA6B,#D98C2B); }
 
     .an-kpi-icon {
       font-size: 1.5rem;
@@ -58,7 +58,7 @@
       letter-spacing: -.02em;
       line-height: 1.1;
     }
-    .an-kpi-value.positive { color: #2cc281; }
+    .an-kpi-value.positive { color: #34d399; }
     .an-kpi-value.negative { color: #e45d75; }
     .an-kpi-sub {
       font-size: .78rem;
@@ -89,11 +89,11 @@
       font-size: 1.4rem;
       flex-shrink: 0;
     }
-    .an-hero-badge.top    { background: rgba(44,194,129,.15); }
+    .an-hero-badge.top    { background: rgba(31,170,107,.15); }
     .an-hero-badge.bottom { background: rgba(228,93,117,.15); }
     .an-hero-name { font-size: .8rem; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
     .an-hero-val  { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
-    .an-hero-val.positive { color: #2cc281; }
+    .an-hero-val.positive { color: #34d399; }
     .an-hero-val.negative { color: #e45d75; }
 
     /* ── Charts row ───────────────────────────────────────────────── */
@@ -169,7 +169,7 @@
       font-size: .78rem;
       font-weight: 700;
     }
-    .profit-pill.pos { background: rgba(44,194,129,.15); color: #57e4a8; }
+    .profit-pill.pos { background: rgba(31,170,107,.15); color: #34d399; }
     .profit-pill.neg { background: rgba(228,93,117,.15); color: #ff9aaa; }
 
     .margin-bar-wrap {
@@ -189,10 +189,10 @@
       border-radius: 3px;
       transition: width .6s ease;
     }
-    .margin-bar-fill.pos { background: linear-gradient(90deg,#2cc281,#57e4a8); }
+    .margin-bar-fill.pos { background: linear-gradient(90deg,#1FAA6B,#34d399); }
     .margin-bar-fill.neg { background: linear-gradient(90deg,#e45d75,#ff9aaa); }
     .margin-label { font-size: .8rem; font-variant-numeric: tabular-nums; min-width: 46px; text-align: right; }
-    .margin-label.pos { color: #2cc281; }
+    .margin-label.pos { color: #34d399; }
     .margin-label.neg { color: #e45d75; }
 
     .product-tag {
@@ -381,12 +381,12 @@
 
     /* Product colour palette */
     const PALETTE = {
-      'Oil':            { dot:'#3a8dff', bar:'rgba(58,141,255,.85)'  },
-      'Carbon Black':   { dot:'#f5a623', bar:'rgba(245,166,35,.85)'  },
-      'Steel Wire':     { dot:'#2cc281', bar:'rgba(44,194,129,.85)'  },
-      'Steel':          { dot:'#a855f7', bar:'rgba(168,85,247,.85)'  },
-      'Gas':            { dot:'#e45d75', bar:'rgba(228,93,117,.85)'  },
-      'Energy Recovery':{ dot:'#57e4a8', bar:'rgba(87,228,168,.85)'  },
+      'Oil':            { dot:'#1FAA6B', bar:'rgba(31,170,107,.85)'   },
+      'Carbon Black':   { dot:'#D98C2B', bar:'rgba(217,140,43,.85)'   },
+      'Steel Wire':     { dot:'#94a3b8', bar:'rgba(148,163,184,.85)'  },
+      'Steel':          { dot:'#94a3b8', bar:'rgba(148,163,184,.85)'  },
+      'Gas':            { dot:'#34d399', bar:'rgba(52,211,153,.85)'   },
+      'Energy Recovery':{ dot:'#34d399', bar:'rgba(52,211,153,.85)'   },
     };
     const getColor = (name, type='bar') => (PALETTE[name]||{bar:'rgba(139,148,172,.8)',dot:'#8b94ac'})[type];
 

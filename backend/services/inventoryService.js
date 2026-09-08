@@ -34,9 +34,9 @@ async function getCurrentStock() {
   const sold = {};
   salesRows.forEach(s => { sold[s.product_type] = Number(s.sold || 0); });
 
-  const oil    = Math.max(0, Number(prod.oil)    - (sold['Oil']          || 0));
+  const oil    = Math.max(0, Number(prod.oil)    - ((sold['Oil'] || 0) + (sold['Pyrolysis Oil'] || 0)));
   const carbon = Math.max(0, Number(prod.carbon) - (sold['Carbon Black'] || 0));
-  const steel  = Math.max(0, Number(prod.steel)  - ((sold['Steel Wire'] || 0) + (sold['Steel'] || 0)));
+  const steel  = Math.max(0, Number(prod.steel)  - ((sold['Steel Wire'] || 0) + (sold['Steel'] || 0) + (sold['Recovered Steel Wire'] || 0) + (sold['Scrap Steel Wire'] || 0)));
   const gas    = Math.max(0, Number(prod.gas)    - (sold['Gas']          || 0));
 
   // Tyre stock
@@ -78,7 +78,10 @@ async function getReconciliation() {
     const tyresIn = Number(invRow[0].total_in);
     const tyresUsed = Number(usedRow[0].total_used);
     const tyresSold = Number(sold['Tyres'] || 0);
-    const steelDispatched = (sold['Steel Wire'] || 0) + (sold['Steel'] || 0);
+    const oilDispatched = (sold['Oil'] || 0) + (sold['Pyrolysis Oil'] || 0);
+    const carbonDispatched = (sold['Carbon Black'] || 0);
+    const steelDispatched = (sold['Steel Wire'] || 0) + (sold['Steel'] || 0) + (sold['Recovered Steel Wire'] || 0) + (sold['Scrap Steel Wire'] || 0);
+    const gasDispatched = (sold['Gas'] || 0);
 
     return {
         tyres: {
@@ -89,10 +92,10 @@ async function getReconciliation() {
             discrepancy: (tyresIn - tyresUsed - tyresSold) < 0 ? Math.abs(tyresIn - tyresUsed - tyresSold) : 0
         },
         commodities: [
-            { name: 'Oil', produced: Number(prod.oil), dispatched: (sold['Oil'] || 0), current_stock: Math.max(0, Number(prod.oil) - (sold['Oil'] || 0)) },
-            { name: 'Carbon Black', produced: Number(prod.carbon), dispatched: (sold['Carbon Black'] || 0), current_stock: Math.max(0, Number(prod.carbon) - (sold['Carbon Black'] || 0)) },
+            { name: 'Oil', produced: Number(prod.oil), dispatched: oilDispatched, current_stock: Math.max(0, Number(prod.oil) - oilDispatched) },
+            { name: 'Carbon Black', produced: Number(prod.carbon), dispatched: carbonDispatched, current_stock: Math.max(0, Number(prod.carbon) - carbonDispatched) },
             { name: 'Steel Wire', produced: Number(prod.steel), dispatched: steelDispatched, current_stock: Math.max(0, Number(prod.steel) - steelDispatched) },
-            { name: 'Gas', produced: Number(prod.gas), dispatched: (sold['Gas'] || 0), current_stock: Math.max(0, Number(prod.gas) - (sold['Gas'] || 0)) }
+            { name: 'Gas', produced: Number(prod.gas), dispatched: gasDispatched, current_stock: Math.max(0, Number(prod.gas) - gasDispatched) }
         ]
     };
 }

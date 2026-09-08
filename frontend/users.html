@@ -177,10 +177,10 @@
           const roleBadge = u.role === 'Admin'
             ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);">Admin</span>'
             : u.role === 'Accountant'
-            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(168,85,247,0.2);color:#d8b4fe;border:1px solid rgba(168,85,247,0.4);">Accountant</span>'
+            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(217,140,43,0.2);color:#fbbf24;border:1px solid rgba(217,140,43,0.4);">Accountant</span>'
             : u.role === 'Production Employee' || u.role === 'Employee'
-            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(59,130,246,0.2);color:#93c5fd;border:1px solid rgba(59,130,246,0.4);">Production Employee</span>'
-            : '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">Buyer</span>';
+            ? '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(31,170,107,0.2);color:#6ee7b7;border:1px solid rgba(31,170,107,0.4);">Production Employee</span>'
+            : '<span style="padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600;background:rgba(31,170,107,0.2);color:#6ee7b7;border:1px solid rgba(31,170,107,0.4);">Buyer</span>';
 
 
           const statusPill = isActive
@@ -190,7 +190,7 @@
           return `
             <tr style="${!isActive ? 'opacity: 0.65;' : ''}">
               <td>#${u.id}</td>
-              <td><strong>${u.name}</strong> ${isSelf ? '<span style="color:#60a5fa;font-size:0.75rem;">(You)</span>' : ''}</td>
+              <td><strong>${u.name}</strong> ${isSelf ? '<span style="color:#1FAA6B;font-size:0.75rem;">(You)</span>' : ''}</td>
               <td>${u.email}</td>
               <td>${roleBadge}</td>
               <td>${statusPill}</td>

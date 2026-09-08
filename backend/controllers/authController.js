@@ -14,26 +14,45 @@ const generateToken = (id, role) => {
 // REGISTER (Public self-registration for Buyers only)
 exports.registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const rawName = req.body.name || req.body.fullName || req.body.organization || req.body.companyName || req.body.username || '';
+    const cleanName = typeof rawName === 'string' ? rawName.trim() : '';
+    const cleanEmail = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = req.body.password;
 
-    if (!name || !name.trim() || !email || !email.trim() || !password) {
-      return res.status(400).json({ success: false, message: "Please provide name, email, and password" });
+    if (!cleanName || !cleanEmail || !password) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Please provide full name / organization, email address, and password" 
+      });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ success: false, message: "Password must be at least 6 characters long" });
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Password must be at least 6 characters long" 
+      });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanName = name.trim();
+    // Basic email format validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Please provide a valid email address" 
+      });
+    }
 
+    // Duplicate email verification (case-insensitive)
     const [existing] = await db.query(
-      "SELECT * FROM users WHERE LOWER(TRIM(email)) = ?",
+      "SELECT id FROM users WHERE LOWER(TRIM(email)) = ?",
       [cleanEmail]
     );
 
-    if (existing.length > 0) {
-      return res.status(400).json({ success: false, message: "User already exists with this email" });
+    if (existing && existing.length > 0) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "An account with this email address already exists. Please sign in instead." 
+      });
     }
 
     // Public registration ALWAYS creates a Buyer account. Internal roles cannot be registered publicly.
@@ -45,17 +64,19 @@ exports.registerUser = async (req, res) => {
       [cleanName, cleanEmail, hashedPassword, assignedRole]
     );
 
-    const token = generateToken(result.insertId, assignedRole);
+    const newUserId = result.insertId;
+    const token = generateToken(newUserId, assignedRole);
 
     res.status(201).json({ 
       success: true,
       message: "Buyer account registered successfully",
       token,
       user: {
-        id: result.insertId,
+        id: newUserId,
         name: cleanName,
         email: cleanEmail,
-        role: assignedRole
+        role: assignedRole,
+        is_active: 1
       }
     });
 

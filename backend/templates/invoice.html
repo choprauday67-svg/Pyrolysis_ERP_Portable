@@ -322,12 +322,21 @@ html,body{width:100%;font-family:Arial,Helvetica,sans-serif;font-size:9.5pt;colo
         gstStr = (combined % 1 === 0 ? combined.toFixed(0) : combined.toFixed(2)) + '%';
       }
 
+      let unit = it.unit;
+      if (!unit || unit === 'MT' || unit === 'Units' || unit === '-') {
+        const desc = (it.product_description || '').toLowerCase();
+        if (desc.includes('oil')) unit = 'Litre';
+        else if (desc.includes('carbon')) unit = 'kg';
+        else if (desc.includes('steel') || desc.includes('wire')) unit = 'kg';
+        else unit = it.unit || 'Units';
+      }
+
       return `<tr>
         <td class="col-sr c">${i+1}</td>
         <td class="col-desc">${esc(it.product_description||'-')}</td>
         <td class="col-hsn c">${esc(it.hsn_code||'-')}</td>
         <td class="col-qty r mono">${fn(qty)}</td>
-        <td class="col-unit c">${esc(it.unit||'-')}</td>
+        <td class="col-unit c">${esc(unit)}</td>
         <td class="col-rate r mono">${fc(rate)}</td>
         <td class="col-tax r mono">${fc(taxable)}</td>
         <td class="col-gst c">${esc(gstStr)}</td>
@@ -386,25 +395,36 @@ html,body{width:100%;font-family:Arial,Helvetica,sans-serif;font-size:9.5pt;colo
     }
   })();
 
-  // ---- BANK DETAILS ----
+  // ---- BANK / PAYMENT DETAILS ----
   (function(){
     const bd = D.bank_details || {};
-    const has = !blank(bd.bank_name) || !blank(bd.account_number) || !blank(bd.ifsc_code);
-    if (!has) {
+    const hasBank = !blank(bd.bank_name) || !blank(bd.account_number) || !blank(bd.ifsc_code);
+    const isPaid = (D.payment_status || '').toLowerCase().trim() === 'paid';
+    const payMethod = D.payment_method || D.payment_mode || '';
+    const payRef = D.payment_reference || D.utr || '';
+
+    if (!hasBank && !isPaid && blank(D.upi_id)) {
       document.getElementById('bankPanel').classList.add('hidden');
       document.getElementById('sbGrid').classList.add('no-bank');
       return;
     }
     const rows = [];
-    if (!blank(bd.bank_name))       rows.push(`<div class="b-row"><span class="b-key">Bank Name</span><span class="b-val">${esc(bd.bank_name)}</span></div>`);
-    if (!blank(bd.account_holder))  rows.push(`<div class="b-row"><span class="b-key">Acct. Holder</span><span class="b-val">${esc(bd.account_holder)}</span></div>`);
-    if (!blank(bd.account_number))  rows.push(`<div class="b-row"><span class="b-key">Account No.</span><span class="b-val">${esc(bd.account_number)}</span></div>`);
-    if (!blank(bd.ifsc_code))       rows.push(`<div class="b-row"><span class="b-key">IFSC Code</span><span class="b-val">${esc(bd.ifsc_code)}</span></div>`);
-    if (!blank(bd.branch))          rows.push(`<div class="b-row"><span class="b-key">Branch</span><span class="b-val">${esc(bd.branch)}</span></div>`);
-    if (!blank(D.upi_id))           rows.push(`<div class="b-row"><span class="b-key">UPI ID</span><span class="b-val">${esc(D.upi_id)}</span></div>`);
-    // QR Code image
-    if (!blank(D.qr_code_image)) {
-      rows.push(`<div><img src="${esc(D.qr_code_image)}" class="qr-code-img" alt="UPI QR Code"></div>`);
+    if (isPaid) {
+      rows.push(`<div class="b-row"><span class="b-key">Payment Status</span><span class="b-val" style="color:#1b5e20;font-weight:700;">PAID (Verified)</span></div>`);
+      if (!blank(payMethod)) rows.push(`<div class="b-row"><span class="b-key">Payment Method</span><span class="b-val">${esc(payMethod)}</span></div>`);
+      if (!blank(payRef)) rows.push(`<div class="b-row"><span class="b-key">UTR / Trans. Ref</span><span class="b-val"><code>${esc(payRef)}</code></span></div>`);
+      if (!blank(bd.bank_name)) rows.push(`<div class="b-row"><span class="b-key">Beneficiary Bank</span><span class="b-val">${esc(bd.bank_name)}${bd.account_number ? ' (A/c ' + esc(bd.account_number) + ')' : ''}</span></div>`);
+    } else {
+      if (!blank(bd.bank_name))       rows.push(`<div class="b-row"><span class="b-key">Bank Name</span><span class="b-val">${esc(bd.bank_name)}</span></div>`);
+      if (!blank(bd.account_holder))  rows.push(`<div class="b-row"><span class="b-key">Acct. Holder</span><span class="b-val">${esc(bd.account_holder)}</span></div>`);
+      if (!blank(bd.account_number))  rows.push(`<div class="b-row"><span class="b-key">Account No.</span><span class="b-val">${esc(bd.account_number)}</span></div>`);
+      if (!blank(bd.ifsc_code))       rows.push(`<div class="b-row"><span class="b-key">IFSC Code</span><span class="b-val">${esc(bd.ifsc_code)}</span></div>`);
+      if (!blank(bd.branch))          rows.push(`<div class="b-row"><span class="b-key">Branch</span><span class="b-val">${esc(bd.branch)}</span></div>`);
+      if (!blank(D.upi_id))           rows.push(`<div class="b-row"><span class="b-key">UPI ID</span><span class="b-val">${esc(D.upi_id)}</span></div>`);
+      // QR Code image
+      if (!blank(D.qr_code_image)) {
+        rows.push(`<div><img src="${esc(D.qr_code_image)}" class="qr-code-img" alt="UPI QR Code"></div>`);
+      }
     }
     document.getElementById('bankBody').innerHTML = rows.join('');
   })();

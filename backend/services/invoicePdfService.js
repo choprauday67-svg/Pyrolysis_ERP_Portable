@@ -48,6 +48,23 @@ const numberToWords = (num) => {
   return (str.trim() ? str.trim() + ' Only' : 'Zero Rupees Only');
 };
 
+// ─── Derive Commodity Unit Helper ────────────────────────────────────────────
+const deriveUnit = (item) => {
+  if (!item) return 'Units';
+  // If an explicit unit other than the old fallback 'MT' or 'Units' is provided, respect it
+  if (item.unit && item.unit !== 'MT' && item.unit !== 'Units') {
+    return item.unit;
+  }
+  const desc = String(item.product_description || item.commodity || item.product_type || '').toLowerCase();
+  if (desc.includes('oil')) return 'Litre';
+  if (desc.includes('carbon')) return 'kg';
+  if (desc.includes('steel') || desc.includes('wire')) return 'kg';
+  if (desc.includes('tyre')) return 'kg';
+  if (desc.includes('gas')) return 'kg';
+  if (item.unit) return item.unit;
+  return 'Units';
+};
+
 // ─── Normalize a Single Line-Item ────────────────────────────────────────────
 const normalizeItem = (item) => {
   const quantity = safeNumber(item.quantity);
@@ -74,7 +91,7 @@ const normalizeItem = (item) => {
   return {
     product_description: item.product_description || '-',
     hsn_code: item.hsn_code || '3811',
-    unit: item.unit || 'MT',
+    unit: deriveUnit(item),
     tax_percent: taxPercent || 18,
     quantity,
     rate,
@@ -172,6 +189,17 @@ const generateInvoicePdf = async (invoiceData, items) => {
   const upiId = invoiceData.upi_id || settingsMap['UPI_ID'] || settingsMap['COMPANY_UPI'] || null;
   const upiQrText = invoiceData.upi_qr || settingsMap['UPI_QR_INFO'] || null;
 
+  const paymentRef = String(
+    invoiceData.payment_reference ||
+    invoiceData.utr ||
+    invoiceData.transaction_id ||
+    invoiceData.ref ||
+    ''
+  ).trim();
+
+  const rawPaymentMethod = invoiceData.payment_method || invoiceData.payment_mode || invoiceData.mode || '';
+  const displayPaymentMethod = rawPaymentMethod || (paymentMode ? paymentMode.toUpperCase() : 'Bank Transfer / NEFT');
+
   // Status badge styling
   const statusUpper = (invoiceData.payment_status || 'Pending').toUpperCase();
   const isPaid = statusUpper === 'PAID';
@@ -180,13 +208,39 @@ const generateInvoicePdf = async (invoiceData, items) => {
 
   // Build Dynamic Payment Section Stack
   let paymentSectionContent = [];
-  if (paymentMode === 'cash') {
+
+  if (isPaid) {
+    const keys = ['Payment Status:', 'Payment Method:'];
+    const vals = ['PAID (Settled)', displayPaymentMethod];
+
+    if (paymentRef) {
+      keys.push('UTR / Trans. Ref:');
+      vals.push(paymentRef);
+    }
+    if (bankName || accountNo) {
+      keys.push('Beneficiary Bank:');
+      vals.push(`${bankName || 'Plant Accounts'}${accountNo ? ' (A/c ' + accountNo + ')' : ''}`);
+    } else if (upiId) {
+      keys.push('UPI Settlement ID:');
+      vals.push(upiId);
+    }
+
+    paymentSectionContent = [
+      { text: 'PAYMENT DETAILS (SETTLED)', fontSize: 7.5, bold: true, color: '#047857', margin: [0, 0, 0, 3] },
+      {
+        columns: [
+          { width: 85, text: keys.join('\n'), fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: vals.join('\n'), fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+        ]
+      }
+    ];
+  } else if (paymentMode === 'cash') {
     paymentSectionContent = [
       { text: 'PAYMENT METHOD: CASH SETTLEMENT', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
       {
         columns: [
           { width: 85, text: 'Payment Mode:\nStatus:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
-          { width: '*', text: `Cash Payment\n${isPaid ? 'Settled in Full (Cash Receipt Generated)' : 'Cash on Delivery Scheduled'}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+          { width: '*', text: `Cash Payment\nCash on Delivery Scheduled`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
         ]
       }
     ];
@@ -195,18 +249,18 @@ const generateInvoicePdf = async (invoiceData, items) => {
       { text: 'PAYMENT METHOD: UPI / DIGITAL SETTLEMENT', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
       {
         columns: [
-          { width: 85, text: 'Payment Mode:\nUPI ID / VPA:' + (upiQrText ? '\nReference / Note:' : ''), fontSize: 7, color: '#64748b', lineHeight: 1.25 },
-          { width: '*', text: `UPI Instant Transfer\n${upiId || 'Not provided'}` + (upiQrText ? `\n${upiQrText}` : ''), fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+          { width: 85, text: 'Payment Mode:\nUPI ID / VPA:' + (upiQrText ? '\nReference / Note:' : '') + '\nStatus:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: `UPI Instant Transfer\n${upiId || 'Not provided'}` + (upiQrText ? `\n${upiQrText}` : '') + `\n${statusUpper}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
         ]
       }
     ];
-  } else if (bankName || accountNo || ifscCode || paymentMode === 'bank' || paymentMode === 'neft' || paymentMode === 'rtgs' || paymentMode === 'cheque') {
+  } else if (bankName || accountNo || ifscCode || paymentMode.includes('bank') || paymentMode.includes('neft') || paymentMode.includes('rtgs') || paymentMode.includes('cheque')) {
     paymentSectionContent = [
       { text: 'BANK SETTLEMENT DETAILS', fontSize: 7.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 3] },
       {
         columns: [
-          { width: 80, text: 'Bank Name:\nAccount Name:\nAccount No:\nIFSC Code:\nBranch:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
-          { width: '*', text: `${bankName || '-'}\n${accountHolder || companyName}\n${accountNo || '-'}\n${ifscCode || '-'}\n${branch || '-'}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
+          { width: 80, text: 'Bank Name:\nAccount Name:\nAccount No:\nIFSC Code:\nBranch:\nStatus:', fontSize: 7, color: '#64748b', lineHeight: 1.25 },
+          { width: '*', text: `${bankName || '-'}\n${accountHolder || companyName}\n${accountNo || '-'}\n${ifscCode || '-'}\n${branch || '-'}\n${statusUpper}`, fontSize: 7, bold: true, color: '#0f172a', lineHeight: 1.25 }
         ]
       }
     ];

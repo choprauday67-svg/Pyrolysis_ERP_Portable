@@ -15,10 +15,10 @@ class MarketTrendsViewer {
         this.marketTrendSummary = null;
         this.extensionRoot = null;
         this.colors = {
-            'Pyrolysis Oil': '#FF6B6B',
-            'Carbon Black': '#4C4C4C',
-            'Gas': '#4ECDC4',
-            'Steel': '#666666'
+            'Pyrolysis Oil': '#1FAA6B',
+            'Carbon Black': '#D98C2B',
+            'Gas': '#2cc281',
+            'Steel': '#94a3b8'
         };
         this.displayNames = {
             'Pyrolysis Oil': 'Pyrolysis Oil',
@@ -557,7 +557,7 @@ class MarketTrendsViewer {
 
             .plant-intel-badge {
                 align-self: center;
-                background: linear-gradient(135deg, #2563eb 0%, #9333ea 100%);
+                background: linear-gradient(135deg, #1FAA6B 0%, #158855 100%);
                 color: white;
                 border-radius: 999px;
                 padding: 10px 18px;
@@ -616,14 +616,14 @@ class MarketTrendsViewer {
             .plant-intel-recommendations {
                 border-radius: 18px;
                 padding: 24px;
-                background: #eef2ff;
-                border: 1px solid #c7d2fe;
+                background: rgba(31, 170, 107, 0.08);
+                border: 1px solid rgba(31, 170, 107, 0.25);
             }
 
             .plant-intel-recommendations h3 {
                 margin: 0 0 12px;
                 font-size: 1.1rem;
-                color: #312e81;
+                color: #1FAA6B;
             }
 
             .plant-intel-recommendations ul {
@@ -652,7 +652,7 @@ class MarketTrendsViewer {
                 width: 10px;
                 height: 10px;
                 border-radius: 999px;
-                background: #2563eb;
+                background: #1FAA6B;
             }
 
             .plant-intel-price-controls {
@@ -724,7 +724,7 @@ class MarketTrendsViewer {
             }
 
             .save-rate-button {
-                background: #2563eb;
+                background: #1FAA6B;
                 color: white;
                 padding: 12px 18px;
                 border: none;
@@ -736,7 +736,7 @@ class MarketTrendsViewer {
 
             .save-rate-button:hover {
                 transform: translateY(-1px);
-                background: #1d4ed8;
+                background: #158855;
             }
 
             #plant-intel-save-status {
@@ -1723,7 +1723,7 @@ class MarketTrendsViewer {
                 border-radius: 999px;
                 font-size: 0.85rem;
                 font-weight: 700;
-                background: linear-gradient(135deg, rgba(59,130,246,0.18), rgba(124,58,237,0.18));
+                background: linear-gradient(135deg, rgba(31,170,107,0.18), rgba(217,140,43,0.18));
                 color: #e0e7ff;
                 border: 1px solid rgba(148, 163, 184, 0.2);
             }
@@ -1799,7 +1799,7 @@ class MarketTrendsViewer {
             .performance-bar span {
                 display: block;
                 height: 100%;
-                background: linear-gradient(90deg, #38bdf8 0%, #7c3aed 100%);
+                background: linear-gradient(90deg, #1FAA6B 0%, #D98C2B 100%);
             }
             .plant-intel-recommendations {
                 border-radius: 20px;
@@ -1834,7 +1834,7 @@ class MarketTrendsViewer {
                 width: 10px;
                 height: 10px;
                 border-radius: 999px;
-                background: linear-gradient(135deg, #38bdf8, #8b5cf6);
+                background: linear-gradient(135deg, #1FAA6B, #D98C2B);
             }
             .pi-dropdown {
                 position: absolute;
