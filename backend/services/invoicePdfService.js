@@ -11,15 +11,18 @@ const path = require('path');
 const pdfmake = require('pdfmake');
 const Settings = require('../models/settingsModel');
 
-// ─── Font Configuration ──────────────────────────────────────────────────────
-const fontsDir = path.join(__dirname, '..', 'node_modules', 'pdfmake', 'fonts', 'Roboto');
+// ─── Embedded Virtual Font Configuration (Serverless & Local Compatible) ─────
+const vfsFonts = require('pdfmake/build/vfs_fonts');
+for (const [fontFile, base64Data] of Object.entries(vfsFonts)) {
+  pdfmake.virtualfs.writeFileSync(fontFile, Buffer.from(base64Data, 'base64'));
+}
 
 pdfmake.setFonts({
   Roboto: {
-    normal: path.join(fontsDir, 'Roboto-Regular.ttf'),
-    bold: path.join(fontsDir, 'Roboto-Medium.ttf'),
-    italics: path.join(fontsDir, 'Roboto-Italic.ttf'),
-    bolditalics: path.join(fontsDir, 'Roboto-MediumItalic.ttf')
+    normal: 'Roboto-Regular.ttf',
+    bold: 'Roboto-Medium.ttf',
+    italics: 'Roboto-Italic.ttf',
+    bolditalics: 'Roboto-MediumItalic.ttf'
   }
 });
 pdfmake.setUrlAccessPolicy(() => false);
