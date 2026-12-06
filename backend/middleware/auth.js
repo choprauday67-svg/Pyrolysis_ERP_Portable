@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
+const { getJwtSecret } = require('../config/jwt');
+
+// Resolved at load time so a missing secret in production fails the deploy loudly.
+const JWT_SECRET = getJwtSecret();
 
 // ─── Role Normalization ──────────────────────────────────────────────────────
 const normalizeRole = (role) => {

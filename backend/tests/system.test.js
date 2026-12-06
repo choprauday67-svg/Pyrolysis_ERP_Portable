@@ -9,7 +9,7 @@ async function testBackend() {
   await new Promise(r => setTimeout(r, 1200));
   
   const jwt = require('jsonwebtoken');
-  const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
+  const JWT_SECRET = require('./testJwtSecret');
   const token = jwt.sign({ id: 1, role: 'Admin' }, JWT_SECRET, { expiresIn: '1h' });
   
   const request = (path, method = 'GET', body = null, tok = token) => {

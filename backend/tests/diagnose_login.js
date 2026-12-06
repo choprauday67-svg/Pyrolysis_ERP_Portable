@@ -33,7 +33,7 @@ async function fullDiagnosis() {
   console.log('8. bcryptjs.compare("admin123", stored_hash):', isMatch123);
 
   // 5. JWT Generation test
-  const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
+  const JWT_SECRET = require('./testJwtSecret');
   const testToken = jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: '30d' });
   const decoded = jwt.verify(testToken, JWT_SECRET);
   console.log('9. JWT Generation & Verification:', decoded ? 'SUCCESS (id: ' + decoded.id + ', role: ' + decoded.role + ')' : 'FAILED');

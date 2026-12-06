@@ -3,7 +3,7 @@
 const http = require('http');
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
+const JWT_SECRET = require('./testJwtSecret');
 
 const adminToken = jwt.sign({ id: 1, role: 'Admin' }, JWT_SECRET, { expiresIn: '1h' });
 const prodEmpToken = jwt.sign({ id: 2, role: 'Production Employee' }, JWT_SECRET, { expiresIn: '1h' });

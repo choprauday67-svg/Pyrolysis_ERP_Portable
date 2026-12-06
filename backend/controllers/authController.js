@@ -3,7 +3,10 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { normalizeRole } = require('../middleware/auth');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_pyrolysis_erp_2026';
+const { getJwtSecret } = require('../config/jwt');
+
+// Resolved at load time so a missing secret in production fails the deploy loudly.
+const JWT_SECRET = getJwtSecret();
 
 const generateToken = (id, role) => {
   return jwt.sign({ id, role: normalizeRole(role) }, JWT_SECRET, {

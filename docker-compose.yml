@@ -11,6 +11,6 @@ services:
       - PORT=5000
       - NODE_ENV=production
       - DB_PATH=/usr/src/app/backend/pyrolysis_erp.db
-      - JWT_SECRET=${JWT_SECRET:-supersecretjwtkey_pyrolysis_erp_2026}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) before starting}
     volumes:
       - ./backend/pyrolysis_erp.db:/usr/src/app/backend/pyrolysis_erp.db
