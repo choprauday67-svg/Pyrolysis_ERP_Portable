@@ -98,6 +98,8 @@ UNDEFINED = _Undefined()
 def js_truthy(value: Any) -> bool:
     if value is None or value is UNDEFINED or value is False:
         return False
+    if isinstance(value, Decimal):  # NUMERIC from the database: a number in node-pg
+        return value != 0 and not value.is_nan()
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value != 0 and not (isinstance(value, float) and math.isnan(value))
     if isinstance(value, str):
@@ -261,6 +263,8 @@ def js_string(value: Any) -> str:
             else str(value)
     if isinstance(value, str):
         return value
+    if isinstance(value, Decimal):  # NUMERIC: node-pg returns parseFloat(text)
+        return js_number_to_string(float(value))
     if isinstance(value, list):  # Array.prototype.join(','): null/undefined → ''
         return ",".join("" if v is None or v is UNDEFINED else js_string(v) for v in value)
     return "[object Object]"
@@ -283,3 +287,19 @@ def js_to_fixed(x: float, digits: int) -> str:
     q = Decimal(x).copy_abs().quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
     text = f"{q:.{digits}f}"
     return ("-" + text) if x < 0 and q != 0 else text
+
+
+# ── parseFloat (Phase 5, step 6) ───────────────────────────────────────────────
+_PARSE_FLOAT = _re.compile(r"[+-]?(?:Infinity|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", _re.ASCII)
+
+
+def js_parse_float(value: Any) -> float:
+    """parseFloat(value): the longest leading decimal literal of String(value), else NaN."""
+    s = js_string(value).lstrip(_JS_WS)
+    m = _PARSE_FLOAT.match(s)
+    if not m:
+        return math.nan
+    text = m.group(0)
+    if text.lstrip("+-") == "Infinity":
+        return -math.inf if text.startswith("-") else math.inf
+    return float(text)

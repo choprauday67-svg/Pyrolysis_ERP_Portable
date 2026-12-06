@@ -26,6 +26,7 @@ const FASTAPI_PREFIXES = [
   '/api/users',
   '/api/auth',
   '/api/invoices',
+  '/api/bookings',
 ];
 
 // Single paths (the auth router's /api mount) and the bare sign-in aliases.
@@ -34,10 +35,13 @@ const FASTAPI_PREFIXES = [
 const FASTAPI_PATHS = ['/api/login', '/api/register', '/api/me'];
 const FASTAPI_POST_PATHS = ['/login', '/register'];
 
-// Paths under a migrated prefix that Express still serves: the invoice PDF
-// (pdfmake) moves with the reports step. Matched like the Express route
+// Paths under a migrated prefix that Express still serves: the invoice PDFs
+// (pdfmake) move with the reports step. Matched like the Express route
 // (case-insensitive, optional trailing slash).
-const EXPRESS_ONLY = [/^\/api\/invoices\/[^/]+\/pdf\/?$/i];
+const EXPRESS_ONLY = [
+  /^\/api\/invoices\/[^/]+\/pdf\/?$/i,
+  /^\/api\/bookings\/[^/]+\/invoice\/?$/i,
+];
 
 const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',

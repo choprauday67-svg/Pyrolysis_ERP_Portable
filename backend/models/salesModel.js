@@ -1,19 +1,9 @@
 const db = require('../config/db');
 
-// The /api/sales routes moved to FastAPI in Phase 5
-// (backend_py/app/routers/sales.py). create stays for order shipping
-// (bookingController, inside its 'stock' transaction); getBuyerInsights for
-// reports.
+// The /api/sales routes moved to FastAPI in Phase 5 (backend_py/app/routers/
+// sales.py); order shipping records its sale there too (step 6).
+// getBuyerInsights stays for the dashboard and reports.
 const Sales = {
-    create: async (data) => {
-        const { product_type, quantity, price_per_unit, buyer, date } = data;
-        // booking_id links an order shipment to its stock movement (Phase 3 / C5).
-        const [result] = await db.execute(
-            'INSERT INTO sales (product_type, quantity, price_per_unit, buyer, date, booking_id) VALUES (?, ?, ?, ?, ?, ?)',
-            [product_type, quantity, price_per_unit, buyer, date, data.booking_id || null]
-        );
-        return result.insertId;
-    },
     getBuyerInsights: async () => {
         const [rows] = await db.execute(`
             SELECT 

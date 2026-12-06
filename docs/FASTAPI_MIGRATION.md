@@ -6,7 +6,9 @@ Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
 registration and `me` on `/api/auth/*`, `/api/login`, `/api/register`,
 `/api/me` and the bare `POST /login`, `POST /register` (step 4); `invoices`
 except the PDF download `GET /api/invoices/:id/pdf`, which stays in Express
-(pdfmake) until the reports step (step 5). FastAPI is
+(pdfmake) until the reports step (step 5); `bookings` (orders) except the
+order invoice PDF `GET /api/bookings/:id/invoice`, which also stays in Express
+(step 6). FastAPI is
 now the only token issuer; Node still verifies tokens (`middleware/auth.js`)
 for the modules it serves. Every other module still runs in Express.
 
@@ -65,7 +67,7 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
 3. **done (step 3):** inventory, sales, batches/production, including the
    Phase 3 batch rules. The stock calculation (`services/inventoryService.js`)
    and `Sales.create` stay in Node: order shipping uses them inside its
-   `stock`-locked transaction and moves with bookings (step 6). The
+   `stock`-locked transaction and moves with bookings (step 6; done). The
    `/api/inventory` and `/api/sales` handlers never took the `stock` lock in
    Express either, so nothing changes there.
 4. **done (step 4):** users, then auth. `app/security.py` (bcrypt cost 10,
@@ -90,7 +92,30 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    `invoiceModel` `getById/create/cancel/getSalesGstSummary`,
    `invoiceItemModel` `getByInvoiceId/create`, `invoiceNumbering.js`,
    `utils/money.js` and `utils/gst.js` for bookings, reports and the PDF.
-6. bookings (order state machine, `booking_events`, refund flag, stock).
+6. **done (step 6):** bookings (orders). `app/routers/bookings.py` ports the
+   whole order workflow with the same SQL: create (server-side rate, billing
+   and place-of-supply checks, integer-paise GST), payment submit / verify /
+   reject, accept (invoice + item + link + event in one transaction under the
+   `invoice_number` lock, idempotent when already invoiced), reject, and
+   `PATCH /status` with the `STATUS_RULES` forward moves, cancellation with
+   `refund_due` and invoice cancellation, and shipping (stock check, stock
+   deduction via `sales` and `stock_deducted` in one transaction under the
+   `stock` lock). Every change is a compare-and-set (`_transition` /
+   `_mark_shipped`, 409 with the current status) logged in `booking_events`.
+   `app/stock.py` is the port of `getCurrentStock`; `app/intl.py` reproduces
+   `toLocaleString('en-IN')` for the stock messages. Order-created invoices use
+   the shared helpers in `app/routers/invoices.py` (`create_invoice_row`,
+   `create_item_row`, `cancel_invoice_row`), so there is one invoice insert.
+   **Invoice numbering now exists only in Python** (`services/invoiceNumbering.js`
+   and `models/ratesModel.js` were deleted). The order invoice PDF stays in
+   Express (`EXPRESS_ONLY` regex `/api/bookings/:id/invoice`, `vercel.json`
+   rewrite to `api/index.js` ahead of the bookings rewrites); Node keeps only
+   what it needs: `bookingModel.getById/getByInvoiceId`, `invoiceModel.getById/
+   getSalesGstSummary`, `invoiceItemModel.getByInvoiceId`,
+   `salesModel.getBuyerInsights`. **Temporary duplicate:** the stock
+   calculation exists in both `services/inventoryService.js` (dashboard) and
+   `app/stock.py` (shipping) until the dashboard moves in step 7; keep the two
+   identical (same queries, same JS arithmetic) or change both.
 7. dashboard, analytics, reports, PDF/Excel exports (financialService).
 8. Remove Express: FastAPI serves everything; `server.js`, the proxy and Node
    dependencies are deleted; static frontend served by Vercel (already) and by
@@ -231,6 +256,32 @@ for byte, for every GET and every error case that stops before SQL writes.
    default_transaction_read_only=on"` for both services, so an unexpected
    write fails instead of changing staging. The full
    functional test run happens in the final audit, against a fresh Neon branch.
+5. **Stub harness isolation (from step 6, after the incident in
+   `KNOWN_ISSUES.md`):** a stub harness must never be able to reach a real
+   database. Its `config/db.js` is the in-memory stub (checked for the
+   `global.__STUB` marker before anything loads), and a target guard runs
+   first: `DATABASE_URL` is replaced by an unroutable `blocked` URL and the
+   `PG*` variables removed, requiring the real `backend/config/db.js` or
+   `dotenv` throws, and `pg` `Client/Pool.connect/query` throw (Node);
+   `sqlalchemy.create_engine` and `app.db.get_engine` are replaced by functions
+   that raise, and `connection()`/`transaction()` are asserted to fail before
+   any scenario runs (Python). Real-database checks are separate scripts that
+   always set the read-only `PGOPTIONS`; never reuse a real-DB harness folder
+   for a stub run.
+
+Step 6 checks: stub parity of the old `bookingController` (with the old
+`bookingModel`, `invoiceModel`, `invoiceItemModel`, `salesModel`,
+`ratesModel`, `settingsModel`, `invoiceNumbering`, `inventoryService` from
+the parent commit) against `app/routers/bookings.py`: 113/113 scenarios
+identical in status, body, SQL, parameters, advisory locks and
+BEGIN/COMMIT/ROLLBACK (create and its validation, payment submit/verify/reject,
+accept incl. idempotent, race and failed-insert rollback, reject, every status
+move incl. cancel with refund, ship with insufficient/exact stock, double ship
+and races, stale 409s, access 403s). Invoice stub parity rerun on the shared
+helpers: 69/70 as in step 5. Proxy routing (offline, dead target): all booking
+routes forwarded, `/api/bookings/:id/invoice` and `/api/invoices/:id/pdf` stay
+in Express; Express loads with only the PDF booking route. **No check in step 6
+used a real database** (including the step 1–4 regression scripts, which do).
 
 ## Running locally
 

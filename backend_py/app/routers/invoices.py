@@ -87,7 +87,8 @@ def _read(fn, *args):
         return fn(conn, *args)
 
 
-def _create_invoice_row(conn, data: dict) -> Any:
+def create_invoice_row(conn, data: dict) -> Any:
+    """Invoice.create(): returns the new id. booking_id/order_ref default to NULL."""
     return execute(conn, """INSERT INTO invoices
         (invoice_number, customer_id, customer_name, gst_number, address, phone, invoice_date, taxable_amount, cgst, sgst, igst, total_amount, payment_status, booking_id, order_ref, place_of_supply)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", [
@@ -95,8 +96,31 @@ def _create_invoice_row(conn, data: dict) -> Any:
         data["customer_id"] if js_truthy(data["customer_id"]) else None,
         data["customer_name"], data["gst_number"], data["address"], data["phone"], data["invoice_date"],
         data["taxable_amount"], data["cgst"], data["sgst"], data["igst"], data["total_amount"],
-        data["payment_status"], None, None, data["place_of_supply"],
+        data["payment_status"], data.get("booking_id"), data.get("order_ref"), data["place_of_supply"],
     ])["insertId"]
+
+
+def create_item_row(conn, invoice_id: Any, data: dict) -> Any:
+    """InvoiceItem.create(): empty hsn_code / unit are stored as NULL."""
+    return execute(conn, """INSERT INTO invoice_items (invoice_id, product_description, quantity, rate, taxable_amount, cgst, sgst, igst, total_amount, hsn_code, unit)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", [
+        invoice_id, data["product_description"], data["quantity"], data["rate"], data["taxable_amount"],
+        data["cgst"], data["sgst"], data["igst"], data["total_amount"],
+        data["hsn_code"] if js_truthy(data.get("hsn_code")) else None,
+        data["unit"] if js_truthy(data.get("unit")) else None,
+    ])["insertId"]
+
+
+def cancel_invoice_row(conn, invoice_id: Any, reason: Any) -> int:
+    """Invoice.cancel(): the number stays used; returns affectedRows."""
+    return execute(conn, """UPDATE invoices SET payment_status = 'Cancelled', cancelled_at = CURRENT_TIMESTAMP, cancel_reason = ?,
+              updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND payment_status <> 'Cancelled'""", [reason, invoice_id])["affectedRows"]
+
+
+def get_invoice(conn, invoice_id: Any):
+    """Invoice.getById(): the row, or None (undefined)."""
+    return _get_by_id(conn, invoice_id)
 
 
 def _update_invoice_row(conn, invoice_id: Any, data: dict) -> None:
@@ -114,13 +138,7 @@ def _update_invoice_row(conn, invoice_id: Any, data: dict) -> None:
 def _write_items(conn, invoice_id: Any, items: list, normalized: list) -> None:
     execute(conn, "DELETE FROM invoice_items WHERE invoice_id = ?", [invoice_id])
     for item, n in zip(items, normalized):
-        execute(conn, """INSERT INTO invoice_items (invoice_id, product_description, quantity, rate, taxable_amount, cgst, sgst, igst, total_amount, hsn_code, unit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", [
-            invoice_id, js_trim(js_string(js_get(item, "product_description"))), n["quantity"], n["rate"],
-            n["taxable_amount"], n["cgst"], n["sgst"], n["igst"], n["total_amount"],
-            n["hsn_code"] if js_truthy(n["hsn_code"]) else None,
-            n["unit"] if js_truthy(n["unit"]) else None,
-        ])
+        create_item_row(conn, invoice_id, {**n, "product_description": js_trim(js_string(js_get(item, "product_description")))})
 
 
 # ── Helpers (same rules as the controller) ─────────────────────────────────────
@@ -435,7 +453,7 @@ def create_invoice(request: Request, user: CurrentUser = Depends(accountant)):
         # an issued invoice the next number in sequence.
         with transaction() as conn:
             number = _draft_number() if body["payment_status"] == "Draft" else next_invoice_number(conn)
-            invoice_id = _create_invoice_row(conn, {
+            invoice_id = create_invoice_row(conn, {
                 "invoice_number": number,
                 "customer_id": body.get("customer_id", UNDEFINED),
                 "customer_name": body["customer_name"], "gst_number": body["gst_number"],
@@ -575,9 +593,7 @@ def cancel_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
                              "its invoice.", invoice)
 
         with transaction() as conn:
-            changed = execute(conn, """UPDATE invoices SET payment_status = 'Cancelled', cancelled_at = CURRENT_TIMESTAMP, cancel_reason = ?,
-              updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND payment_status <> 'Cancelled'""", [reason, invoice["id"]])["affectedRows"]
+            changed = cancel_invoice_row(conn, invoice["id"], reason)
         if changed != 1:
             return _conflict("This invoice was changed by someone else just now. Refresh and try again.",
                              _read(_get_by_id, invoice["id"]))

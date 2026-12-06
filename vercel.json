@@ -114,6 +114,18 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/bookings/:id/invoice",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/api/bookings",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/bookings/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

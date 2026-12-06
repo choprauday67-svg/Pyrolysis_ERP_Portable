@@ -35,7 +35,7 @@ database. **PostgreSQL is the only supported database.**
 
    Express forwards the migrated routes (currently customers, suppliers,
    expenses, rates, settings, inventory, sales, batches, users,
-   sign-in/registration and invoices except the PDF) to it, so signing in needs it running.
+   sign-in/registration, and invoices and orders except their PDF downloads) to it, so signing in needs it running.
 6. Open `http://localhost:5000`.
 
 The server refuses to start without `DATABASE_URL`.

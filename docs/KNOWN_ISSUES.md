@@ -8,7 +8,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   `/api/rates`, `/api/settings` (step 2); `/api/inventory`, `/api/sales`,
   `/api/batches` and `/api/production` (step 3); `/api/users`, `/api/auth/*`,
   `/api/login`, `/api/register`, `/api/me`, `POST /login`, `POST /register`
-  (step 4); `/api/invoices` except `GET /api/invoices/:id/pdf` (step 5).
+  (step 4); `/api/invoices` except `GET /api/invoices/:id/pdf` (step 5);
+  `/api/bookings` except `GET /api/bookings/:id/invoice` (step 6).
   Same URLs, status codes,
   messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
   byte-identical to the removed Express controllers for every GET and every
@@ -81,7 +82,7 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     (`app/invoice_numbering.py`, and `services/invoiceNumbering.js` for
     bookings): both use the same counter and the same advisory lock, so they
     can't hand out the same number, but a change to the format must be made
-    in both.
+    in both. *(Resolved in step 6: only the Python one remains.)*
   - Checked: 70 stubbed-database scenarios (create Draft/issued, intra/
     inter-state, legacy amounts, validation, Draft edit and issue, issued
     edit lock, status changes with stale compare-and-set and rollback,
@@ -100,9 +101,39 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     items without `tax_percent` (legacy callers).
   - On Vercel the rewrite for the PDF is case-sensitive; Express matched
     `/api/Invoices/1/PDF` too. The frontend uses lower case.
+- Step 6 (bookings / orders):
+  - **The order invoice PDF `GET /api/bookings/:id/invoice` stays in
+    Express** with the invoice PDF; every other order route is FastAPI.
+  - **Invoice numbering now exists only in Python** (`app/invoice_numbering.py`);
+    `services/invoiceNumbering.js` and `models/ratesModel.js` were removed, so
+    the step 5 note about two numbering implementations no longer applies.
+  - **Temporary duplicate: the stock calculation** is in
+    `services/inventoryService.js` (dashboard, Node) and `app/stock.py` (order
+    shipping, FastAPI) until the dashboard migrates in step 7. Same queries
+    and arithmetic; a change must be made in both. Shipping is the only
+    caller that deducts stock and it holds the `stock` advisory lock, so the
+    lock semantics are unchanged.
+  - Checked on a stub database only (no real database was used in step 6,
+    see the incident below): 113 scenarios identical to the removed
+    controller in status, body, SQL, parameters, advisory locks and
+    transaction boundaries; invoice parity rerun on the shared invoice
+    helpers (69/70, as in step 5); proxy routing offline. The step 1–4
+    real-database regression scripts were not rerun; they belong to the
+    final audit.
+  - Unchanged on purpose: a missing JSON body on create, payment submit or
+    `PATCH /status` is a 500 (`System error during booking execution`,
+    `Failed to submit payment details`, `Status update failed`), as the
+    destructuring of `req.body` failed in Express; `quantity` is read with
+    `parseFloat`, so `"12kg"` books 12 and `[3, 4]` books 3; numeric
+    `notes` are stored as text (`42` → `"42"`) and a numeric
+    `payment_reference` is ignored (order stays `Pending Payment`), as
+    before; a live rate of 0 is "Invalid commodity type".
+  - Stock messages format numbers like `toLocaleString('en-IN')`
+    (`app/intl.py`, identical on 4,033 sample values incl. rounding at 3
+    decimals and lakh/crore grouping).
 - Write paths of the migrated modules (create/update/delete, settings and
-  rates saves, sign-in and registration, invoice create/issue/cancel/delete)
-  were not executed against staging (no data changes); they
+  rates saves, sign-in and registration, invoice create/issue/cancel/delete,
+  every order action) were not executed against staging (no data changes); they
   are part of the final audit on a fresh Neon branch.
 
 ## Phase 4: PostgreSQL only
@@ -215,6 +246,33 @@ Identify them with read-only queries before any cleanup:
 The invoice counters are not rolled back by a cleanup; the numbers used by test
 invoices simply stay used.
 
+### Phase 5 step 6: accidental orders 138–148 (incident, 2026-12-06)
+
+During step 6 development a parity harness meant to run the old Express
+booking controller against an in-memory stub was started with a `config/db.js`
+that forwarded to the real database (a leftover from the step 5 read-only run)
+and **without** the read-only session setting. It wrote to `staging-phase0`
+(endpoint `ep-proud-river-aeif02oi`) only; production was not touched.
+
+- **Written (keep until the final cleanup, do not modify):** `bookings.id`
+  138–148 and one `booking_events` row (`action = 'create'`) per order, all
+  created 2026-12-06 16:25:29–16:25:51 UTC. 138 is `Carbon Black`, `Pending
+  Approval` / `Pending Verification` (`payment_reference = 'UTR123456'`);
+  139–148 are `Oil`, `Pending Payment` / `Pending`.
+  All belong to user 28 except 148 (user 1). Identify them by id and that
+  creation window.
+- **Sequence:** the `bookings` id sequence advanced by 11 (next id ≥ 149);
+  `order_ref`s `#BK-0138` … `#BK-0148` are used. Sequences are not rolled back
+  by a cleanup.
+- **Not written:** every other scenario targeted order 12, which does not exist
+  on staging, and stopped at "Booking not found" or body validation. No
+  invoices, invoice numbers, payments, `sales` (stock) or existing orders
+  changed (checked read-only afterwards: max invoice id 137, max sales id 140).
+- **Prevention:** stub harnesses now load an isolated fake `config/db.js`, and
+  a target guard (invalid `DATABASE_URL`, `pg` connections refused in Node,
+  SQLAlchemy engine replaced in Python) makes any real connection attempt fail
+  before it reaches a database. Step 6 ran no checks against a real database.
+
 ## Open: later phases
 
 - Month filters on `invoices.invoice_date` (a timestamp) still use the database
@@ -224,4 +282,5 @@ invoices simply stay used.
   the IST date only (midnight), so this affects only older rows with a time.
 - Invoice numbers restart each month (`INVyyyymm-nnnn`), so they are unique
   overall. If the accountant wants one series per financial year, only
-  `services/invoiceNumbering.js` needs to change.
+  `app/invoice_numbering.py` needs to change (the only implementation since
+  Phase 5 step 6).
