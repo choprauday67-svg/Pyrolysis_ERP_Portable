@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Pyrolysis ERP for Harit Mangal Industries: an Express 5 (CommonJS, Node ≥18) API plus a static frontend. Deployed on Vercel against Neon PostgreSQL. **PostgreSQL is the only supported database** (SQLite support was removed in Phase 4); local development uses a Neon branch or a local PostgreSQL, never the production branch.
+Pyrolysis ERP for Harit Mangal Industries: an Express 5 (CommonJS, Node ≥18) API plus a static frontend, **being migrated module by module to FastAPI (`backend_py/`, Phase 5; plan and parity rules in `docs/FASTAPI_MIGRATION.md`)**. Deployed on Vercel against Neon PostgreSQL. **PostgreSQL is the only supported database** (SQLite support was removed in Phase 4); local development uses a Neon branch or a local PostgreSQL, never the production branch.
 
 ## Commands
 
@@ -19,9 +19,18 @@ npm run dev             # nodemon
 npm test                # node tests/run_all.js
 ```
 
+FastAPI service (from `backend_py/`, reads the same `backend/.env`; needs the same strong `JWT_SECRET` as Express — it has no random dev fallback):
+
+```bash
+python -m venv .venv && .venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-server-header
+```
+
+Express forwards migrated prefixes to it (`FASTAPI_URL`, default `http://127.0.0.1:8000`); without it those routes return 502.
+
 Tests are plain Node scripts (no framework); each exits non-zero on failure. Run one suite with e.g. `node tests/rbac.test.js`.
 
-**The API suites (`rbac`, `users`, `system`) make HTTP calls to `localhost:5000` and need the server already running and seeded** — otherwise they fail with `ECONNREFUSED`. Only `pdf.test.js` is self-contained. Tests log in with the demo accounts (`admin@`, `employee@`, `accountant@`, `buyer@pyrolysis.com`, passwords `<role>123`), which the server creates at startup only when run with `SEED_DEMO_USERS=true` (never in production; use a development database). Tests and test data must never target the production branch. Tests that sign their own tokens read `JWT_SECRET` from `backend/.env` (`tests/testJwtSecret.js`), so the server and tests must share it.
+**The API suites (`rbac`, `users`, `system`) make HTTP calls to `localhost:5000` and need the server already running and seeded, and the FastAPI service running for migrated routes such as `/api/customers`** — otherwise they fail with `ECONNREFUSED`. Only `pdf.test.js` is self-contained. Tests log in with the demo accounts (`admin@`, `employee@`, `accountant@`, `buyer@pyrolysis.com`, passwords `<role>123`), which the server creates at startup only when run with `SEED_DEMO_USERS=true` (never in production; use a development database). Tests and test data must never target the production branch. Tests that sign their own tokens read `JWT_SECRET` from `backend/.env` (`tests/testJwtSecret.js`), so the server and tests must share it.
 
 No lint or build step exists for the backend.
 
@@ -31,6 +40,9 @@ No lint or build step exists for the backend.
 `server.js` mounts `routes/*` → `controllers/*` → `models/*` → `config/db.js`. Cross-cutting business logic (GST/financial calculations, inventory movements, invoice PDFs, simulated commodity prices) lives in `services/`. `server.js` exports `app`; it only calls `listen()` when run directly. `api/index.js` re-exports it as the Vercel serverless function.
 
 Some routers are mounted twice as aliases (`/api/auth` and `/api`, `/api/production` and `/api/batches`; also bare `/login` and `/register`) — keep both working when changing them.
+
+### FastAPI migration (Phase 5, strangler pattern)
+Migrated so far: **`/api/customers`**. For a migrated prefix there is no Express router: `middleware/fastapiProxy.js` (mounted before the body parsers) streams the request to FastAPI, and on Vercel `vercel.json` rewrites the prefix to `api/pyapi.py` before the `/api/(.*)` rule. When migrating a module, in one commit: port it to `backend_py/app/routers/`, delete its Express route/controller/model, and add the prefix to `FASTAPI_PREFIXES` (proxy), `MIGRATED_PREFIXES` (`backend_py/app/middleware.py`) and the `vercel.json` rewrites. Responses must stay byte-compatible with Express: `app/jsonutil.py` (JS Date JSON, NUMERIC → number), `app/auth.py` (same 401/403/503 messages, role from DB, `tv` check), `app/middleware.py` (body limit, inputGuard, headers, Express-style 404). Use `app/db.py` `transaction()` and `advisory_lock()` (same `hashtext` keys as Node's `tx.lock`). Tables are declared in `app/tables.py`, never created from it. Alembic has only an empty baseline; **don't run `alembic stamp/upgrade`** (it creates `alembic_version`, a schema change needing approval).
 
 ### Database layer (`backend/config/db.js`)
 PostgreSQL via `pg`, connection string from `DATABASE_URL` (or `POSTGRES_URL`). Loading the module without one throws, so the server fails fast.
@@ -73,7 +85,8 @@ Invoices and report exports use `pdfmake` with its embedded virtual fonts (`pdfm
 
 ## Deployment
 - **Vercel** (production): `vercel.json` routes `/api/*` → `api/index.js` and the rest → `frontend/`, and sets security headers (CSP is report-only for now). Needs `DATABASE_URL` (Neon) and `JWT_SECRET`.
-- **Docker**: `Dockerfile` / `docker-compose.yml` run `backend/server.js` on port 5000; `DATABASE_URL` and `JWT_SECRET` must be set.
+- **Vercel (FastAPI)**: migrated prefixes go to `api/pyapi.py` (dependencies from the root `requirements.txt`). Not yet verified on a Vercel deployment — check a preview first.
+- **Docker**: `docker-compose.yml` runs Express (`Dockerfile`, port 5000) and the FastAPI service (`backend_py/Dockerfile`, internal port 8000); `DATABASE_URL` and `JWT_SECRET` must be set.
 - **Windows**: `start.bat` runs the server with `backend/.env`.
 
 Environment template: `backend/.env.example`.

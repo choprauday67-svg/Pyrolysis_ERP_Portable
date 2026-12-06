@@ -7,6 +7,7 @@ const db = require('./config/db');
 const runtime = require('./config/runtime');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { inputGuard } = require('./middleware/inputGuard');
+const { createFastApiProxy } = require('./middleware/fastapiProxy');
 const marketTrendService = require('./services/marketTrendService');
 
 dotenv.config();
@@ -37,6 +38,11 @@ if (corsOrigins.length > 0) {
         credentials: false
     }));
 }
+
+// ✅ ROUTES MIGRATED TO FASTAPI (Phase 5): forwarded unchanged to the Python
+// service (FASTAPI_URL, default http://127.0.0.1:8000) before body parsing.
+// See docs/FASTAPI_MIGRATION.md.
+app.use(createFastApiProxy());
 
 // ✅ BODY PARSER WITH LIMITS (largest real request is a few KB)
 const BODY_LIMIT = process.env.BODY_LIMIT || '100kb';
@@ -69,7 +75,7 @@ app.use('/api/expenses', require('./routes/expenseRoutes'));
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/bookings', require('./routes/bookingRoutes'));
 app.use('/api/market-trends', require('./routes/commodityTrendRoutes'));
-app.use('/api/customers', require('./routes/customerRoutes'));
+// /api/customers is served by FastAPI (backend_py/app/routers/customers.py).
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));

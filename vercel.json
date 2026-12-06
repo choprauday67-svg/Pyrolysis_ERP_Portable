@@ -2,6 +2,14 @@
   "version": 2,
   "rewrites": [
     {
+      "source": "/api/customers",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/customers/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },
@@ -72,5 +80,10 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/pyapi.py": {
+      "includeFiles": "backend_py/app/**"
+    }
+  }
 }

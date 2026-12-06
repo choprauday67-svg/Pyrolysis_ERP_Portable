@@ -13,3 +13,16 @@ services:
       # PostgreSQL (Neon) is the only supported database.
       - DATABASE_URL=${DATABASE_URL:?Set DATABASE_URL to a PostgreSQL / Neon connection string before starting}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) before starting}
+      # Routes migrated to FastAPI (Phase 5) are forwarded to the api_py service.
+      - FASTAPI_URL=http://api_py:8000
+    depends_on:
+      - api_py
+
+  api_py:
+    build: ./backend_py
+    container_name: pyrolysis_erp_api_py
+    restart: unless-stopped
+    # Not published: only the app container talks to it.
+    environment:
+      - DATABASE_URL=${DATABASE_URL:?Set DATABASE_URL to a PostgreSQL / Neon connection string before starting}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) before starting}

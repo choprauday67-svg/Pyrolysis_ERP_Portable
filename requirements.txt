@@ -1,0 +1,2 @@
+# Python dependencies for the Vercel function api/pyapi.py (FastAPI service).
+-r backend_py/requirements.txt

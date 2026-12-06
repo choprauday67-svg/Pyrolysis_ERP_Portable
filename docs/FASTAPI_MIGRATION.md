@@ -1,0 +1,183 @@
+# Phase 5: Express → FastAPI migration plan
+
+Status: **in progress.** Foundation and the `customers` module are migrated
+(Phase 5, step 1). Every other module still runs in Express.
+
+## Goal and rules
+
+Move the API from Express to FastAPI (Pydantic v2, SQLAlchemy 2, Alembic) one
+module at a time, against the same Neon PostgreSQL database, without the
+frontend noticing.
+
+- **Contracts stay identical:** URL, method, status codes, JSON shape and
+  messages, including the error messages the frontend shows.
+- **Exactly one implementation per route.** When a module moves, its Express
+  router is removed in the same commit and Express forwards the prefix to
+  FastAPI. There is never an Express and a FastAPI handler for the same path.
+- **No schema change** without a written reason and approval. FastAPI uses the
+  existing tables as they are; Alembic only gets an empty baseline (see below).
+- Phase 1–4 rules are ported, not re-invented: auth/RBAC, input guard, body
+  limit, security headers, transactions and advisory locks, integer-paise
+  money, GST, invoice numbering, order and batch workflows.
+- Production and staging data are never modified by migration work.
+
+## Current Express architecture (inventory)
+
+`server.js` → `routes/*` → `controllers/*` → `models/*` → `config/db.js`, with
+shared logic in `services/` and `utils/`. Cross-cutting middleware:
+`securityHeaders`, optional CORS (`CORS_ORIGINS`), JSON/urlencoded body parser
+(`BODY_LIMIT`, default 100 kb), `inputGuard`, `protect`/`authorize`/`admin`,
+and a global error handler (400 malformed JSON, 413 too large, 500 generic).
+
+| Prefix | Router | Size / risk | Depends on |
+|---|---|---|---|
+| `/api/customers` | customerRoutes | small, plain CRUD | — |
+| `/api/suppliers` | supplierRoutes | small CRUD | — |
+| `/api/expenses` | expenseRoutes | small CRUD | dateRange |
+| `/api/rates` | ratesRoutes | small | live_rates |
+| `/api/settings` | settingsRoutes | small, transaction | settings |
+| `/api/market-trends` | commodityTrendRoutes | small + background timer | marketTrendService |
+| `/api/inventory` | inventoryRoutes | medium | inventory movements, `stock` lock |
+| `/api/sales` | salesRoutes | medium | inventory, money |
+| `/api/production`, `/api/batches` | batchRoutes (two mounts) | medium | batch rules (C4) |
+| `/api/users` | userRoutes | medium | bcrypt, token_version, H6 delete rule |
+| `/api/auth`, `/api`, `/login`, `/register` | authRoutes (four mounts) | high (sign-in) | bcrypt, authThrottle, JWT issue |
+| `/api/invoices` | invoiceRoutes | high (483 lines) | money, gst, invoiceNumbering, PDF |
+| `/api/bookings` | bookingRoutes | highest (825 lines) | order state machine, invoices, stock |
+| `/api/dashboard`, `/api/analytics`, `/api/reports` | read-mostly | medium/high | financialService, PDF/Excel exports |
+
+## Migration order
+
+1. **customers** — done in step 1 (smallest, no shared logic, proves the
+   whole path: auth, RBAC, guard, proxy, serialisation).
+2. suppliers, expenses, rates, settings, market-trends (simple modules; the
+   60 s market timer moves to whichever service then owns the table, never
+   both).
+3. inventory, sales, batches (needs the `stock` advisory lock and the batch
+   rules).
+4. users, then auth (bcrypt hashes are compatible with Python `bcrypt`;
+   `auth_attempts` throttling and token issuing are ported together; FastAPI
+   then becomes the token issuer).
+5. invoices (Decimal port of `utils/money.js` and `utils/gst.js`, invoice
+   numbering, issue/cancel rules) — the PDF service moves with it or stays a
+   Node dependency until the reports step.
+6. bookings (order state machine, `booking_events`, refund flag, stock).
+7. dashboard, analytics, reports, PDF/Excel exports (financialService).
+8. Remove Express: FastAPI serves everything; `server.js`, the proxy and Node
+   dependencies are deleted; static frontend served by Vercel (already) and by
+   FastAPI/uvicorn locally.
+
+Each step is one commit: port the module, delete the Express router, add the
+prefix to the forward list, essential checks.
+
+## Topology during the migration (strangler pattern)
+
+```
+browser ──/api/customers──▶ (local) Express proxy ──▶ FastAPI :8000
+        ──/api/other────▶ Express (unchanged)
+        ──/*.html──────▶ Express static / Vercel static
+```
+
+- **Local / Docker:** Express stays the only public entry point. `middleware/
+  fastapiProxy.js` forwards the migrated prefixes (list in
+  `FASTAPI_PREFIXES`) to `FASTAPI_URL` (default `http://127.0.0.1:8000`) as
+  raw streams, before the body parsers. If FastAPI is down the proxy answers
+  `502 {"success":false,"message":"API service unavailable"}`.
+- **Vercel:** `vercel.json` rewrites the migrated prefixes to the Python
+  function `api/pyapi.py` (placed before the catch-all `/api/(.*)` rule).
+  Python dependencies come from the root `requirements.txt`. **Not yet
+  verified on Vercel — check a preview deployment before production** (path
+  passed to the ASGI app, bundle includes `backend_py/`, cold-start time).
+- Both services read the same `DATABASE_URL` and **must share `JWT_SECRET`**.
+  FastAPI always requires a strong `JWT_SECRET` (no random dev fallback, since
+  a per-process secret could never match Node's); it reads `backend/.env`.
+
+### Rollback per module
+
+Revert the module's commit (re-adds the Express router, removes the prefix
+from `FASTAPI_PREFIXES` and the `vercel.json` rewrite). No data or schema
+changes are involved, so rollback is code-only.
+
+## Contract parity rules (FastAPI side)
+
+| Concern | Express behaviour | FastAPI implementation |
+|---|---|---|
+| Auth header | `Bearer <jwt>`, HS256 | `app/auth.py` (PyJWT, HS256 only; `aud`/`iat` not checked, as jsonwebtoken) |
+| 401/503 messages | "Not authorized, no token", "Invalid or expired token", "Account no longer exists", "Account is deactivated. Please contact an administrator.", "Session expired. Please sign in again.", 503 "Authentication service unavailable" | identical; user reloaded from DB each request; role from DB; `tv` vs `token_version` |
+| RBAC | `authorize(...)`, Admin always passes; `admin` | `require_roles(...)`, `require_admin` with identical 403 messages |
+| Role names | `normalizeRole` | same mapping |
+| Body parsing | JSON (strict: object/array), urlencoded, limit 100 kb | ASGI middleware: same limit (`BODY_LIMIT`), 413 "Request is too large", 400 "Malformed JSON payload"; empty JSON body → `{}`; no body → `undefined` (None) |
+| inputGuard | `<`/`>`, >5000 chars, depth > 6; passwords exempt | same function and messages |
+| Headers | nosniff, DENY, referrer, permissions, COOP, CSP report-only, HSTS on https, `Cache-Control: no-store` on `/api/` | same middleware; no `server` header |
+| Unknown route / method | Express 404 HTML "Cannot METHOD /path" | same 404 (no 405s, no `{"detail":…}` bodies) |
+| Validation errors | handler-specific `{success:false,message}` | handlers validate manually with the same messages; FastAPI's automatic 422 is never exposed |
+| Unhandled error | 500 `{success:false,message:"Internal Server Error"}` | same |
+| Trailing slash, case | Express routes are case-insensitive and ignore a trailing slash | the prefix is normalised before routing |
+| JSON values | `pg` parsers: NUMERIC/BIGINT → number, DATE → `"YYYY-MM-DD"`, TIMESTAMPTZ → JS Date JSON (`"2026-12-06T10:48:20.981Z"`, UTC, milliseconds) | `app/jsonutil.py` encoder does the same (Decimal → float, ms truncated like JS `Date`) |
+| SQL params | `?` → `$n`; a path id is sent as text and cast by PostgreSQL (so `/abc` is a DB error → the handler's 500) | path ids are bound as text cast to integer, so the same ids succeed or fail. (Binding a Python `str` as-is makes SQLAlchemy add `::VARCHAR`, which PostgreSQL rejects against an integer column — caught by the Phase 5 checks.) |
+
+Known differences, kept on purpose (all edge cases the frontend never hits):
+- `OPTIONS` without `CORS_ORIGINS` and `HEAD` requests: Express answered
+  them automatically; FastAPI returns its Express-style 404.
+- No `ETag` header (Express adds one to JSON; API responses are `no-store`,
+  so browsers never revalidate them).
+- urlencoded bodies are parsed flat (no `a[b]=` nesting); a JSON array sent
+  for a text column is stored as JSON text, not as a PostgreSQL array literal.
+- Timestamps without time zone would be serialised as UTC (Express used the
+  process time zone, UTC on Vercel). No migrated table has one.
+
+## Database access
+
+- SQLAlchemy 2 Core over psycopg 3 (`app/db.py`). The URL comes from
+  `DATABASE_URL`/`POSTGRES_URL` (`postgres://` → `postgresql+psycopg://`);
+  SSL is required except for localhost. Pool size `PG_MAX_POOL`; `NullPool` on
+  Vercel (one connection per invocation, like a serverless pg client).
+- Tables are declared explicitly in `app/tables.py` (no reflection at
+  startup, no `create_all`).
+- **Transactions:** `with transaction() as conn:` commits on success, rolls
+  back on exception. `advisory_lock(conn, name)` runs
+  `pg_advisory_xact_lock(hashtext(name))` — the **same keys** as Node
+  (`'invoice_number'`, `'stock'`), so Express and FastAPI serialise against
+  each other while both are live.
+- **Money / GST** (ported with invoices/bookings): Python `Decimal` in integer
+  paise with ROUND_HALF_UP on absolute values, matching `utils/money.js`;
+  `gstBreakdown`, state codes, GSTIN regex and company state from
+  `COMPANY_GST` exactly as `utils/gst.js`. Each port gets a parity check
+  against the JS function on a grid of amounts before its module switches.
+- **Invoice numbering:** `invoice_sequences` + `invoice_number` lock inside the
+  insert transaction, as `services/invoiceNumbering.js`.
+
+## Alembic
+
+`backend_py/alembic/` contains one **empty baseline revision**
+(`0001_baseline`) that stands for the current schema (`backend/schema.pg.sql`
+plus `backend/migrations/001–003`). `target_metadata` is `None`, so
+autogenerate can never propose dropping tables FastAPI doesn't declare.
+
+**Not stamped anywhere.** `alembic stamp` creates an `alembic_version` table,
+which is a schema change and needs approval. Until then the numbered SQL
+scripts in `backend/migrations/` remain the source of truth; after approval,
+new schema changes become Alembic revisions (and keep a reviewed SQL copy).
+
+## Checks per module (essential only)
+
+1. App imports and starts; routes registered once (no Express router left for
+   the prefix).
+2. Read-only parity: GET responses from FastAPI compared with the Express
+   model output for the same database (field names, types, order of rows).
+3. 401 (no/invalid token), 403 (wrong role), 400 (validation, input guard),
+   404, against FastAPI directly and through the Express proxy.
+4. Writes are **not** exercised against staging (no data changes); write paths
+   are checked only for validation responses that fail before SQL. The full
+   functional test run happens in the final audit, against a fresh Neon branch.
+
+## Running locally
+
+```
+cd backend_py
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-server-header
+```
+
+and `npm start` in `backend/` as before. Both read `backend/.env`.

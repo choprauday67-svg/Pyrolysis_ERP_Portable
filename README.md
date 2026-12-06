@@ -1,7 +1,8 @@
 # Pyrolysis ERP
 
-ERP for Harit Mangal Industries: an Express API (`backend/`) and a static
-frontend (`frontend/`). Production runs on Vercel with a Neon PostgreSQL
+ERP for Harit Mangal Industries: an Express API (`backend/`), a FastAPI
+service that takes over the API module by module (`backend_py/`, see
+`docs/FASTAPI_MIGRATION.md`) and a static frontend (`frontend/`). Production runs on Vercel with a Neon PostgreSQL
 database. **PostgreSQL is the only supported database.**
 
 ## Quick Start
@@ -23,7 +24,17 @@ database. **PostgreSQL is the only supported database.**
    `npm run db:schema` creates the tables in a **new, empty** database. For an
    existing database apply the scripts in `backend/migrations/` in order instead.
    On Windows you can also double-click `start.bat`.
-5. Open `http://localhost:5000`.
+5. Start the FastAPI service (Python 3.11+) in a second terminal, from the
+   `backend_py` folder:
+
+   ```
+   python -m venv .venv
+   .venv\Scripts\pip install -r requirements.txt
+   .venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-server-header
+   ```
+
+   Express forwards the migrated routes (currently `/api/customers`) to it.
+6. Open `http://localhost:5000`.
 
 The server refuses to start without `DATABASE_URL`.
 
@@ -65,5 +76,5 @@ database). They are never created in production.
 ## Development
 
 - Frontend: `frontend/` (plain HTML/JavaScript)
-- Backend: `backend/` (Node.js/Express)
+- Backend: `backend/` (Node.js/Express) and `backend_py/` (FastAPI, Phase 5)
 - Developer notes: `CLAUDE.md`; known issues: `docs/KNOWN_ISSUES.md`
