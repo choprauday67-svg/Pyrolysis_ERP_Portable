@@ -9,7 +9,9 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   `/api/batches` and `/api/production` (step 3); `/api/users`, `/api/auth/*`,
   `/api/login`, `/api/register`, `/api/me`, `POST /login`, `POST /register`
   (step 4); `/api/invoices` except `GET /api/invoices/:id/pdf` (step 5);
-  `/api/bookings` except `GET /api/bookings/:id/invoice` (step 6).
+  `/api/bookings` except `GET /api/bookings/:id/invoice` (step 6);
+  `/api/dashboard`, `/api/analytics`, `/api/reports` except
+  `GET /api/reports/gst-sales/export/pdf` (step 7).
   Same URLs, status codes,
   messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
   byte-identical to the removed Express controllers for every GET and every
@@ -107,7 +109,7 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   - **Invoice numbering now exists only in Python** (`app/invoice_numbering.py`);
     `services/invoiceNumbering.js` and `models/ratesModel.js` were removed, so
     the step 5 note about two numbering implementations no longer applies.
-  - **Temporary duplicate: the stock calculation** is in
+  - **Temporary duplicate (resolved in step 7): the stock calculation** was in
     `services/inventoryService.js` (dashboard, Node) and `app/stock.py` (order
     shipping, FastAPI) until the dashboard migrates in step 7. Same queries
     and arithmetic; a change must be made in both. Shipping is the only
@@ -131,6 +133,46 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   - Stock messages format numbers like `toLocaleString('en-IN')`
     (`app/intl.py`, identical on 4,033 sample values incl. rounding at 3
     decimals and lakh/crore grouping).
+- Step 7 (dashboard, analytics, reports):
+  - **Express now serves only the three PDF downloads** (invoice, order
+    invoice, GST sales report) **and `/api/market-trends`**; everything else
+    needs FastAPI.
+  - **Stock reconciled:** `services/inventoryService.js` was deleted;
+    `app/stock.py` is the only stock calculation (dashboard and order
+    shipping). It was verified identical to the Node version in steps 6
+    and 7. Likewise `services/financialService.js` → `app/finance.py` only.
+    `utils/money.js` had no Node user left and was removed (`app/money.py`
+    is the only money implementation).
+  - **Remaining small duplicates until step 8:** the GST sales list query
+    (`invoiceModel.getSalesGstSummary` for the PDF and
+    `reports.sales_gst_summary` for the JSON report, same SQL) and the
+    market-trend summary read (`commodityTrendModel.getMarketTrendSummary`
+    for `/api/market-trends/summary`, `dashboard._market_trend_summary` for
+    the dashboard). Change both or neither.
+  - **Chart dates** (`charts.*.date` in `/api/dashboard/stats`) are
+    `M/D/YYYY`, what `toLocaleDateString()` gives on Vercel (UTC, en-US).
+    Express run locally on a machine set to India/en-IN gave `D/M/YYYY`;
+    FastAPI gives the production format everywhere.
+  - **Date filters** (`date`, `from`, `to`): `YYYY-MM-DD` (what the
+    frontend sends) behaves exactly as before. Other forms are read as
+    `new Date(value)` reads them on a UTC server (ISO date/time with or
+    without offset, `YYYY/MM/DD`, `MM/DD/YYYY`, `Dec 6, 2026`, `6 Dec 2026`);
+    Express run locally in IST read the non-ISO ones a day earlier. Rare
+    forms V8 also accepts (e.g. `"1"` → 2000-12-31) now fall back to the
+    default (today / 1970-01-01) instead.
+  - **Excel export** is written by `openpyxl` (new Python dependency):
+    same sheet name, rows, cell values and types, and column widths; the
+    file's bytes and metadata differ from exceljs. The Node `exceljs`
+    dependency is now unused (left in `package.json` until step 8).
+  - Unchanged on purpose: dashboard and KPI error bodies have no `success`
+    field; `Inventory.getTotalSummary`'s two queries still run on
+    `/api/dashboard/stats` though their result was never used; an array
+    `q` on `/api/dashboard/search` is a 500; a product named like an
+    inherited JS property (`toString`, `constructor`, …) is left out of the
+    commodity margins and costs NaN in the monthly estimate, as before.
+    `financialService.getProductionSummary` was unused and was not ported.
+  - Checked on the guarded fake database only (59 scenarios identical incl.
+    CSV bytes and Excel cells); no real-database check in step 7.
 - Write paths of the migrated modules (create/update/delete, settings and
   rates saves, sign-in and registration, invoice create/issue/cancel/delete,
   every order action) were not executed against staging (no data changes); they

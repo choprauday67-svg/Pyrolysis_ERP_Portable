@@ -58,17 +58,17 @@ console.log('🔧 Static root set to:', staticRoot, 'exists:', fs.existsSync(sta
 
 // ✅ API ROUTES (must be registered before static and fallback)
 
-app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/bookings', require('./routes/bookingRoutes'));
 app.use('/api/market-trends', require('./routes/commodityTrendRoutes'));
 // Served by FastAPI (backend_py/app/routers/): /api/customers, /api/suppliers,
 // /api/expenses, /api/rates, /api/settings, /api/inventory, /api/sales,
-// /api/batches, /api/production, /api/users, and sign-in/registration
+// /api/batches, /api/production, /api/users, /api/dashboard, /api/analytics,
+// /api/invoices, /api/bookings and /api/reports (except their PDF downloads,
+// mounted here), and sign-in/registration
 // (/api/auth/*, /api/login, /api/register, /api/me, POST /login, POST /register)
 // — see middleware/fastapiProxy.js. Node still verifies tokens for its own
 // routes (middleware/auth.js) but no longer issues them.
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
-app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
 
 // ✅ HEALTH CHECK

@@ -27,6 +27,9 @@ const FASTAPI_PREFIXES = [
   '/api/auth',
   '/api/invoices',
   '/api/bookings',
+  '/api/dashboard',
+  '/api/analytics',
+  '/api/reports',
 ];
 
 // Single paths (the auth router's /api mount) and the bare sign-in aliases.
@@ -41,6 +44,7 @@ const FASTAPI_POST_PATHS = ['/login', '/register'];
 const EXPRESS_ONLY = [
   /^\/api\/invoices\/[^/]+\/pdf\/?$/i,
   /^\/api\/bookings\/[^/]+\/invoice\/?$/i,
+  /^\/api\/reports\/gst-sales\/export\/pdf\/?$/i,
 ];
 
 const HOP_BY_HOP = new Set([

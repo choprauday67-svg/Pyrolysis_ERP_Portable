@@ -1,10 +1,13 @@
-"""Port of getCurrentStock() in backend/services/inventoryService.js.
+"""Current stock — the only implementation (ported from getCurrentStock() in
+the removed backend/services/inventoryService.js).
 
 Commodity stock = Σ outputs of Completed batches − Σ sales of that commodity;
 tyre stock = Σ inventory receipts − Σ batch consumption − tyres sold.
-Order shipping (app/routers/bookings.py) calls it under the 'stock' advisory
-lock. The Node copy stays for the dashboard until it migrates (step 7); the
-two must stay identical (same queries, same JavaScript number arithmetic).
+Used by order shipping (app/routers/bookings.py, under the 'stock' advisory
+lock) and by the dashboard (app/routers/dashboard.py: /stats and
+/production-kpis). Phase 5 step 7 removed the Node copy, so shipping checks
+and the dashboard always agree. Arithmetic follows the JavaScript original
+(doubles, Math.max(0, x) keeping NaN).
 """
 
 from __future__ import annotations

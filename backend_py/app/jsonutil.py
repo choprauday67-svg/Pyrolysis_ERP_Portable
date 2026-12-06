@@ -303,3 +303,34 @@ def js_parse_float(value: Any) -> float:
     if text.lstrip("+-") == "Infinity":
         return -math.inf if text.startswith("-") else math.inf
     return float(text)
+
+
+# ── Phase 5, step 7 ────────────────────────────────────────────────────────────
+_PARSE_INT = _re.compile(r"[+-]?[0-9]+", _re.ASCII)
+
+
+def js_parse_int(value: Any) -> float:
+    """parseInt(value) (radix 10 / decimal strings; values here are String(number))."""
+    s = js_string(value).lstrip(_JS_WS)
+    m = _PARSE_INT.match(s)
+    return float(int(m.group(0))) if m else math.nan
+
+
+def node_value(value: Any) -> Any:
+    """A column value as node-pg (with backend/config/db.js parsers) hands it to JS:
+    NUMERIC → number, DATE → 'YYYY-MM-DD'; timestamps stay datetimes (JS Date)."""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+        return value.isoformat()
+    return value
+
+
+def node_rows(rows: list) -> list:
+    return [{k: node_value(v) for k, v in r.items()} for r in rows]
+
+
+# Keys every JS object inherits (obj[key] is defined even on {}).
+OBJECT_PROTO_KEYS = frozenset({"constructor", "__proto__", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+                               "toLocaleString", "toString", "valueOf", "__defineGetter__", "__defineSetter__",
+                               "__lookupGetter__", "__lookupSetter__"})

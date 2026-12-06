@@ -126,6 +126,34 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/reports/gst-sales/export/pdf",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/api/dashboard",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/dashboard/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/analytics",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/analytics/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/reports",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/reports/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

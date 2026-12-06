@@ -12,3 +12,5 @@ uvicorn==0.55.0
 tzdata==2025.3
 # Password hashes (compatible with bcryptjs $2a$/$2b$, 72-byte rule handled in app/security.py)
 bcrypt==5.0.0
+# Excel export of the monthly profit report (replaces exceljs, Phase 5 step 7)
+openpyxl==3.1.5

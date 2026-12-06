@@ -8,9 +8,11 @@ registration and `me` on `/api/auth/*`, `/api/login`, `/api/register`,
 except the PDF download `GET /api/invoices/:id/pdf`, which stays in Express
 (pdfmake) until the reports step (step 5); `bookings` (orders) except the
 order invoice PDF `GET /api/bookings/:id/invoice`, which also stays in Express
-(step 6). FastAPI is
+(step 6); `dashboard`, `analytics` and `reports` except the GST sales PDF
+`GET /api/reports/gst-sales/export/pdf` (step 7). FastAPI is
 now the only token issuer; Node still verifies tokens (`middleware/auth.js`)
-for the modules it serves. Every other module still runs in Express.
+for the routes it serves. **Express now serves only the three PDF downloads
+and `/api/market-trends`** (with its 60 s price timer).
 
 ## Goal and rules
 
@@ -116,10 +118,33 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    calculation exists in both `services/inventoryService.js` (dashboard) and
    `app/stock.py` (shipping) until the dashboard moves in step 7; keep the two
    identical (same queries, same JS arithmetic) or change both.
-7. dashboard, analytics, reports, PDF/Excel exports (financialService).
-8. Remove Express: FastAPI serves everything; `server.js`, the proxy and Node
-   dependencies are deleted; static frontend served by Vercel (already) and by
-   FastAPI/uvicorn locally.
+7. **done (step 7):** dashboard, analytics, reports. `app/finance.py` is the
+   port of `services/financialService.js` (snapshot, monthly snapshot,
+   estimated production cost, commodity margins, revenue reconciliation) and
+   `app/stock.py` is now the only stock calculation: `services/
+   financialService.js` and `services/inventoryService.js` were deleted with
+   `dashboardController`, `analyticsController`, `batchModel`, `inventoryModel`
+   and `salesModel`, so the dashboard, analytics, reports and order shipping
+   all use one implementation of each (`utils/money.js`, left without a Node
+   user, was removed too). Routers: `app/routers/dashboard.py`
+   (`/stats`, `/production-kpis`, `/search`), `analytics.py` (`/profit`),
+   `reports.py` (daily production + CSV, monthly profit + Excel, product
+   revenue, expenses, GST sales). Business-local dates (`app/dates.py`:
+   `add_days`, `month_range`, `current_month_local`, `parse_date_input`) as
+   before; query strings read like Express 5's simple parser (repeated key →
+   array). The Excel export uses `openpyxl` (new dependency) and writes the
+   same sheet, cells, cell types and column widths as exceljs; the CSV is
+   byte-identical. **The GST sales PDF stays in Express** (pdfkit) with the
+   other PDFs: `EXPRESS_ONLY` regex and a `vercel.json` rewrite ahead of the
+   report rewrites; Node keeps `reportController.exportGstSalesPdf`,
+   `invoiceModel.getSalesGstSummary` (same SQL as `reports.sales_gst_summary`)
+   and `settingsModel.getAll` for it. The dashboard reads the market-trend
+   summary (`commodity_prices`) itself; the market-trends routes and timer
+   stay in Express until step 8.
+8. Remove Express: move the three PDFs (invoice, order invoice, GST sales)
+   and market-trends (routes + timer) to FastAPI; then `server.js`, the proxy
+   and Node dependencies (`exceljs` is already unused) are deleted; static
+   frontend served by Vercel (already) and by FastAPI/uvicorn locally.
 
 Each step is one commit: port the module, delete the Express router, add the
 prefix to the forward list, essential checks.
@@ -282,6 +307,21 @@ helpers: 69/70 as in step 5. Proxy routing (offline, dead target): all booking
 routes forwarded, `/api/bookings/:id/invoice` and `/api/invoices/:id/pdf` stay
 in Express; Express loads with only the PDF booking route. **No check in step 6
 used a real database** (including the step 1–4 regression scripts, which do).
+
+Step 7 checks (guarded fake database only; no real database was used): stub
+parity of the old `dashboardController`, `analyticsController` and
+`reportController` (with the old `financialService`, `inventoryService` and
+models from the parent commit) against the new routers: 59/59 scenarios
+identical in status, JSON body, SQL and parameters, and for the exports in
+Content-Type, Content-Disposition, CSV bytes and Excel content (sheet, every
+cell value and type, column widths). Scenarios cover full and empty
+databases, losses, NaN/null values, inherited-property product names
+(`toString`), numeric product names (JS key order), repeated query keys,
+invalid months, ISO and legacy date filters, market-trend failure fallback
+and database errors. The Node side ran with `TZ=UTC` and the `en-US` default
+locale, as on Vercel. The trimmed Express GST PDF was rendered on the fake
+database (valid `%PDF`, same filename and query parameters); proxy routing
+checked offline.
 
 ## Running locally
 
