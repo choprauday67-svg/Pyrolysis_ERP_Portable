@@ -1,65 +1,69 @@
-# Pyrolysis ERP - Portable Version
+# Pyrolysis ERP
 
-This is a portable version of the Pyrolysis ERP application that can run on any Windows computer with Node.js installed.
+ERP for Harit Mangal Industries: an Express API (`backend/`) and a static
+frontend (`frontend/`). Production runs on Vercel with a Neon PostgreSQL
+database. **PostgreSQL is the only supported database.**
 
 ## Quick Start
 
-1. **Extract the ZIP file** to any folder on your computer.
+1. Install Node.js 18 or later (LTS) from https://nodejs.org/.
+2. Get a PostgreSQL connection string: a Neon development/staging branch, or a
+   local PostgreSQL. Never point development or tests at the production branch.
+3. Copy `backend/.env.example` to `backend/.env` and set at least:
+   - `DATABASE_URL` — the PostgreSQL connection string
+   - `JWT_SECRET` — at least 32 random characters
+4. From the `backend` folder:
 
-2. **Install Node.js** (if not already installed):
-   - Download from https://nodejs.org/
-   - Install the LTS version
+   ```
+   npm install
+   npm run db:schema
+   npm start
+   ```
 
-3. **Run the application**:
-   - Double-click `start.bat` in the extracted folder
-   - Or open Command Prompt, navigate to the folder, and run `start.bat`
+   `npm run db:schema` creates the tables in a **new, empty** database. For an
+   existing database apply the scripts in `backend/migrations/` in order instead.
+   On Windows you can also double-click `start.bat`.
+5. Open `http://localhost:5000`.
 
-4. **Open your browser** and go to `http://localhost:5000`
+The server refuses to start without `DATABASE_URL`.
 
 ## First Login
 
-No accounts with default passwords are created any more. Create the first
-administrator from the `backend` folder (choose your own password, at least
-10 characters):
+No accounts with default passwords are created. Create the first administrator
+from the `backend` folder (choose your own password, at least 10 characters):
 
 ```
 set ADMIN_EMAIL=you@example.com
 set ADMIN_PASSWORD=your-own-strong-password
-node scripts/create_admin.js
+npm run admin:create
 ```
 
 For local development and the automated tests only, demo accounts can be
-created by setting `SEED_DEMO_USERS=true` in `backend/.env`. They are never
-created in production.
-
-Set `JWT_SECRET` (at least 32 random characters) in `backend/.env`; see
-`backend/.env.example`.
+created by setting `SEED_DEMO_USERS=true` in `backend/.env` (use a development
+database). They are never created in production.
 
 ## Features
 
-- User authentication and authorization
-- Inventory management
-- Production tracking
-- Sales management
-- Expense tracking
-- Dashboard with analytics
-- Customer portal
+- User authentication and role-based access
+- Orders, payments and GST invoices
+- Inventory and production batches
+- Sales and expense tracking
+- Dashboard, analytics and reports
 
 ## Database
 
-The application uses SQLite database (`pyrolysis_erp.db`) which is included and portable.
+- Full schema for a new database: `backend/schema.pg.sql`
+- Changes for existing databases: `backend/migrations/` (apply before deploying
+  code that needs them)
+- Read-only data checks: `backend/scripts/*.sql`
 
 ## Troubleshooting
 
-- If port 5000 is busy, edit `backend/.env` and change PORT
-- Ensure Node.js is installed and in PATH
-- Check that no other application is using port 5000
+- `DATABASE_URL is not set`: add it to `backend/.env`.
+- If port 5000 is busy, change `PORT` in `backend/.env`.
 
 ## Development
 
-To modify the application:
-- Frontend: `frontend/` folder (React/Vite)
-- Backend: `backend/` folder (Node.js/Express)
-- Database schema: `backend/database.sql`
-
-Run `npm install` in each folder before development.
+- Frontend: `frontend/` (plain HTML/JavaScript)
+- Backend: `backend/` (Node.js/Express)
+- Developer notes: `CLAUDE.md`; known issues: `docs/KNOWN_ISSUES.md`

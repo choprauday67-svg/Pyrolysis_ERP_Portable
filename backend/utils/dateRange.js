@@ -5,7 +5,7 @@
 // default; override with BUSINESS_TIMEZONE), not UTC: a batch logged at
 // 01:00 IST belongs to that IST day.
 // Boundaries are computed here and passed to SQL as 'YYYY-MM-DD' parameters,
-// so the same query works on PostgreSQL and SQLite (no date('now', ...)).
+// so queries never depend on the database session time zone.
 
 const TIME_ZONE = process.env.BUSINESS_TIMEZONE || 'Asia/Kolkata';
 

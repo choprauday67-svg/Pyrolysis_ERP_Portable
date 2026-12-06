@@ -7,12 +7,12 @@
   "scripts": {
     "start": "node backend/server.js",
     "dev": "nodemon backend/server.js",
-    "seed": "node backend/seed.js",
-    "test": "node backend/tests/run_all.js"
+    "test": "node backend/tests/run_all.js",
+    "db:schema": "node backend/apply_schema_pg.js",
+    "admin:create": "node backend/scripts/create_admin.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^12.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "exceljs": "^4.3.0",

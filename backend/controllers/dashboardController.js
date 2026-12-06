@@ -163,7 +163,7 @@ exports.getDashboardStats = async (req, res) => {
 exports.getProductionKPIs = async (req, res) => {
   try {
     // Date boundaries in the plant's time zone, passed as parameters so the
-    // queries run unchanged on PostgreSQL and SQLite.
+    // queries never depend on the database session time zone.
     const today = todayLocal();
     const tomorrow = addDays(today, 1);
     const thirtyDaysAgo = addDays(today, -30);

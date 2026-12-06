@@ -10,7 +10,6 @@ services:
     environment:
       - PORT=5000
       - NODE_ENV=production
-      - DB_PATH=/usr/src/app/backend/pyrolysis_erp.db
+      # PostgreSQL (Neon) is the only supported database.
+      - DATABASE_URL=${DATABASE_URL:?Set DATABASE_URL to a PostgreSQL / Neon connection string before starting}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) before starting}
-    volumes:
-      - ./backend/pyrolysis_erp.db:/usr/src/app/backend/pyrolysis_erp.db

@@ -3,8 +3,7 @@
 // Login / registration throttling (Phase 1, H2).
 // State lives in the auth_attempts table, not in memory, because each Vercel
 // serverless instance has its own memory.
-// attempted_at is epoch milliseconds so comparisons are identical on
-// PostgreSQL and SQLite.
+// attempted_at is epoch milliseconds (no time-zone handling needed).
 
 const crypto = require('crypto');
 const db = require('../config/db');

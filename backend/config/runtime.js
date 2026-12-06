@@ -18,38 +18,22 @@ const DEMO_USERS = [
   ['Key Buyer', 'buyer@pyrolysis.com', 'buyer123', 'Buyer'],
 ];
 
-// SQLite only: adds the Phase 1 security column/table to older databases.
-function ensureSqliteSecuritySchema(rawDb) {
-  const cols = rawDb.prepare('PRAGMA table_info(users)').all();
-  if (!cols.some(c => c.name === 'token_version')) {
-    rawDb.prepare('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0').run();
-  }
-  rawDb.exec(`
-    CREATE TABLE IF NOT EXISTS auth_attempts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        kind TEXT NOT NULL CHECK (kind IN ('login_failure', 'register')),
-        email_hash TEXT,
-        ip TEXT,
-        attempted_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_auth_attempts_email ON auth_attempts (kind, email_hash, attempted_at);
-    CREATE INDEX IF NOT EXISTS idx_auth_attempts_ip ON auth_attempts (kind, ip, attempted_at);
-  `);
-}
-
-// Creates missing demo accounts only. Existing accounts are never modified,
-// reactivated or given a different role.
-function seedDemoUsersSqlite(rawDb) {
+// Creates missing demo accounts only (SEED_DEMO_USERS=true, never in
+// production). Existing accounts are never modified, reactivated or given a
+// different role.
+async function seedDemoUsers(db) {
   if (!shouldSeedDemoUsers()) return;
   const bcrypt = require('bcryptjs');
   for (const [name, email, pass, role] of DEMO_USERS) {
-    const existing = rawDb.prepare('SELECT id FROM users WHERE LOWER(TRIM(email)) = ?').get(email);
-    if (!existing) {
-      rawDb.prepare('INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)')
-        .run(name, email, bcrypt.hashSync(pass, 10), role);
+    const [rows] = await db.execute('SELECT id FROM users WHERE LOWER(TRIM(email)) = ?', [email]);
+    if (!rows.length) {
+      await db.execute(
+        'INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)',
+        [name, email, bcrypt.hashSync(pass, 10), role]
+      );
       console.log(`✅ Created demo ${role} account (${email}) because SEED_DEMO_USERS=true`);
     }
   }
 }
 
-module.exports = { isProductionRuntime, shouldSeedDemoUsers, DEMO_USERS, ensureSqliteSecuritySchema, seedDemoUsersSqlite };
+module.exports = { isProductionRuntime, shouldSeedDemoUsers, DEMO_USERS, seedDemoUsers };

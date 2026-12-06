@@ -5,7 +5,7 @@
  *
  *   ADMIN_EMAIL=owner@example.com ADMIN_NAME="Owner" ADMIN_PASSWORD='...' node scripts/create_admin.js
  *
- * Works on SQLite and PostgreSQL (uses DATABASE_URL when set). The password is
+ * Uses the PostgreSQL database in DATABASE_URL. The password is
  * read from the environment only, never from the command line or a file.
  * If the email already exists the account is made an active Admin, the
  * password is replaced and all its existing sessions are ended.

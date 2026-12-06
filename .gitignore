@@ -20,7 +20,7 @@ build/
 *.bak
 *.backup
 
-# SQLite temporary journal and lock files
+# Old SQLite files (no longer used; kept ignored so a stray copy is never committed)
 *.db-shm
 *.db-wal
 *.db-journal
@@ -36,7 +36,7 @@ test-invoice.pdf
 .idea/
 .DS_Store
 Thumbs.db
-# Local SQLite databases
+# Old local SQLite databases (no longer used; keep ignored)
 *.db
 *.sqlite
 *.sqlite3

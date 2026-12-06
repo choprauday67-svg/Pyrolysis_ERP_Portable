@@ -244,7 +244,7 @@ exports.deleteUser = async (req, res) => {
         await User.delete(targetId);
         res.json({ success: true, message: 'User deleted successfully' });
     } catch (err) {
-        if (err && (err.code === '23503' || err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY')) {
+        if (err && (err.code === '23503')) {
             return res.status(409).json({
                 success: false,
                 message: "This user has records that depend on the account, so it can't be deleted. Deactivate the account instead."

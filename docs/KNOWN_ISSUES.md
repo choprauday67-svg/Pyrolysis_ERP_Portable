@@ -1,5 +1,30 @@
 # Known issues
 
+## Phase 4: PostgreSQL only
+
+SQLite support is removed. The app needs `DATABASE_URL` (or `POSTGRES_URL`)
+and stops at startup without it; there is no fallback to a local file.
+
+- Removed: the SQLite driver path in `config/db.js`, the SQLite startup schema
+  code (`ensureSchema()` in `server.js`, `config/sqliteSchema.js`, SQLite
+  helpers in `config/runtime.js`), `database.sql`, `seed.js`,
+  `reset_and_seed.js`, `init_settings.js`, `scripts/localOnlyGuard.js`,
+  `tests/diagnose_login.js`, the one-time SQLite → PostgreSQL tools
+  (`migrate_sqlite_to_pg.js`, `verify_data_parity.js`, `rollback_to_sqlite.md`)
+  and the `better-sqlite3` dependency. They remain in git history.
+- `reset_and_seed.js` (delete all data, then load sample data) was not ported:
+  a "wipe the database" script next to a Neon connection string is too easy to
+  run against the wrong branch. Use a fresh Neon branch for sample data.
+- Demo accounts (`SEED_DEMO_USERS=true`, never in production) are now created
+  in PostgreSQL at server start, so the test suites can run against a
+  development branch.
+- `db.isPostgresDriver()` still exists and always returns true, so older
+  callers keep working.
+- The `strftime()` compatibility functions stay in PostgreSQL (`schema.pg.sql`,
+  migration 002) because existing monthly queries use them.
+- The scripts in `migrations/` are unchanged; Phase 2's SQLite notes below are
+  kept as history.
+
 ## Resolved in Phase 2 (PostgreSQL correctness: C3, H4, H7)
 
 Verified on the `staging-phase0` Neon branch (PostgreSQL 18) and on local SQLite.
@@ -18,8 +43,7 @@ Verified on the `staging-phase0` Neon branch (PostgreSQL 18) and on local SQLite
 
 ## Phase 3 business rules (C4, C5, H3, H5, H6)
 
-Needs `migrations/003_phase3_business_rules.sql` applied first (PostgreSQL);
-SQLite gets the same columns at startup (`config/sqliteSchema.js`).
+Needs `migrations/003_phase3_business_rules.sql` applied first.
 
 **Migration 003 status:** applied to the `staging-phase0` Neon branch only
 (2026-12-06, as the branch owner, in one transaction). No existing row changed:

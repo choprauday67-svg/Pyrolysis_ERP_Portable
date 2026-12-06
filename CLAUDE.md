@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Pyrolysis ERP for Harit Mangal Industries: an Express 5 (CommonJS, Node ≥18) API plus a static frontend. Deployed on Vercel against Neon PostgreSQL; runs locally on SQLite.
+Pyrolysis ERP for Harit Mangal Industries: an Express 5 (CommonJS, Node ≥18) API plus a static frontend. Deployed on Vercel against Neon PostgreSQL. **PostgreSQL is the only supported database** (SQLite support was removed in Phase 4); local development uses a Neon branch or a local PostgreSQL, never the production branch.
 
 ## Commands
 
@@ -12,17 +12,16 @@ Run from `backend/` (the root `package.json` mirrors the same scripts with `back
 
 ```bash
 npm install
-node seed.js            # seed local SQLite with demo users (refuses to run against Postgres/production)
-node reset_and_seed.js  # DELETEs all transactional data, then reseeds — destructive, local SQLite only
-ADMIN_EMAIL=… ADMIN_PASSWORD=… node scripts/create_admin.js   # create/promote an admin (SQLite or Postgres)
-npm start               # node server.js on PORT (default 5000)
+npm run db:schema       # apply schema.pg.sql to the database in DATABASE_URL (new database only)
+ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run admin:create   # create/promote an admin
+npm start               # node server.js on PORT (default 5000); needs DATABASE_URL
 npm run dev             # nodemon
 npm test                # node tests/run_all.js
 ```
 
 Tests are plain Node scripts (no framework); each exits non-zero on failure. Run one suite with e.g. `node tests/rbac.test.js`.
 
-**The API suites (`rbac`, `users`, `system`) make HTTP calls to `localhost:5000` and need the server already running and seeded** — otherwise they fail with `ECONNREFUSED`. Only `pdf.test.js` is self-contained. Tests log in with the demo accounts (`admin@`, `employee@`, `accountant@`, `buyer@pyrolysis.com`, passwords `<role>123`), which exist only when the server ran with `SEED_DEMO_USERS=true`. Tests that sign their own tokens read `JWT_SECRET` from `backend/.env` (`tests/testJwtSecret.js`), so the server and tests must share it.
+**The API suites (`rbac`, `users`, `system`) make HTTP calls to `localhost:5000` and need the server already running and seeded** — otherwise they fail with `ECONNREFUSED`. Only `pdf.test.js` is self-contained. Tests log in with the demo accounts (`admin@`, `employee@`, `accountant@`, `buyer@pyrolysis.com`, passwords `<role>123`), which the server creates at startup only when run with `SEED_DEMO_USERS=true` (never in production; use a development database). Tests and test data must never target the production branch. Tests that sign their own tokens read `JWT_SECRET` from `backend/.env` (`tests/testJwtSecret.js`), so the server and tests must share it.
 
 No lint or build step exists for the backend.
 
@@ -33,15 +32,15 @@ No lint or build step exists for the backend.
 
 Some routers are mounted twice as aliases (`/api/auth` and `/api`, `/api/production` and `/api/batches`; also bare `/login` and `/register`) — keep both working when changing them.
 
-### Dual database adapter (`backend/config/db.js`)
-The driver is chosen at load time: **PostgreSQL** (`pg`) if `DATABASE_URL` or `POSTGRES_URL` is set, else **SQLite** (`better-sqlite3`, file at `DB_PATH` or `backend/pyrolysis_erp.db`; `/tmp` on Vercel/Lambda).
+### Database layer (`backend/config/db.js`)
+PostgreSQL via `pg`, connection string from `DATABASE_URL` (or `POSTGRES_URL`). Loading the module without one throws, so the server fails fast.
 
 All models use a single mysql2-style interface:
-- `db.execute(sql, params)` → `[rows]` for SELECT/WITH/PRAGMA, `[{ insertId, affectedRows }]` otherwise.
-- Write SQL in **SQLite dialect with `?` placeholders**. In Postgres mode the adapter rewrites `?` → `$n` and appends `RETURNING id` to INSERTs (except tables listed in `TABLES_WITHOUT_ID`: `settings`, `live_rates`, `invoice_sequences` — add any new id-less table there). New SQL must stay portable across both engines: no `date('now', …)`, `substr()` on dates or `LIKE` on numbers. Compute date boundaries with `utils/dateRange.js` (business time zone, default Asia/Kolkata) and pass them as `'YYYY-MM-DD'` parameters; use `LOWER(col) LIKE ?` for case-insensitive search. `strftime('%Y-%m', col)` works on both because Postgres has a compatibility function (`schema.pg.sql`, `migrations/002_pg_compat_functions.sql`); the app no longer creates it at startup.
-- Postgres values come back in SQLite's shapes: NUMERIC/BIGINT as JS numbers, DATE as `'YYYY-MM-DD'` (timestamps stay `Date`).
+- `db.execute(sql, params)` → `[rows]` for SELECT/WITH, `[{ insertId, affectedRows }]` otherwise.
+- Write SQL with **`?` placeholders**; the adapter rewrites `?` → `$n` and appends `RETURNING id` to INSERTs (except tables listed in `TABLES_WITHOUT_ID`: `settings`, `live_rates`, `invoice_sequences` — add any new id-less table there). Compute date boundaries with `utils/dateRange.js` (business time zone, default Asia/Kolkata) and pass them as `'YYYY-MM-DD'` parameters; use `LOWER(col) LIKE ?` for case-insensitive search. `strftime('%Y-%m', col)` is a compatibility function kept for existing queries (`schema.pg.sql`, `migrations/002_pg_compat_functions.sql`); the app no longer creates it at startup.
+- Values come back as: NUMERIC/BIGINT as JS numbers, DATE as `'YYYY-MM-DD'` (timestamps stay `Date`).
 - **Money:** round and tax with `utils/money.js` (`round2`, `gstBreakdown`, `sumMoney`), which work in integer paise. Don't use `Math.round(x * 100) / 100` or `toFixed` for stored amounts: binary floats mis-round half-paisa values (9% of ₹105.50 came out as 9.49). Bookings and the invoices created from them use the same `gstBreakdown` (9% CGST + 9% SGST, each rounded), so invoice total = amount paid.
-- **Transactions:** `db.withTransaction(async (tx) => { … })` commits when the callback resolves and rolls back when it throws. Every `db.execute` made while it runs — including inside models and services — joins the transaction automatically (AsyncLocalStorage), so models need no `tx` argument. `tx.lock(name)` takes a Postgres advisory lock until commit (used as `'invoice_number'` and `'stock'`); SQLite transactions are serialised anyway. Wrap any multi-statement write in one, keep it short, and don't await HTTP or other slow work inside it.
+- **Transactions:** `db.withTransaction(async (tx) => { … })` commits when the callback resolves and rolls back when it throws. Every `db.execute` made while it runs — including inside models and services — joins the transaction automatically (AsyncLocalStorage), so models need no `tx` argument. `tx.lock(name)` takes a Postgres advisory lock until commit (used as `'invoice_number'` and `'stock'`). Wrap any multi-statement write in one, keep it short, and don't await HTTP or other slow work inside it.
 
 ### Business rules (Phase 3) — keep them server-side
 - **Orders** (`bookingController`): Pending Payment → Pending Approval → Accepted → (Processing) → Shipped → Completed. Accept, reject, reject-payment and verify are separate actions; `PATCH /status` only allows the forward moves in `STATUS_RULES`. Reject/cancel only before shipping; a paid order closed that way gets `refund_due = 1` and its invoice is cancelled. Every change goes through `Booking.transition` (compare-and-set on the expected status → 409 when someone else changed it first) and is logged with `Booking.logEvent` in `booking_events`.
@@ -51,12 +50,9 @@ All models use a single mysql2-style interface:
 - **Batches**: status only moves forward (Planned → In-Progress → Completed); Completed needs oil/carbon/steel outputs.
 - Users with orders or verified payments can't be deleted (409) — deactivate them.
 
-### Schema management — three places
-- **SQLite**: `database.sql` builds the base schema on a fresh DB (`initSqliteSchema` in `db.js`), then `ensureSchema()` in `server.js` runs non-destructive migrations (`CREATE TABLE IF NOT EXISTS`, `PRAGMA table_info` + `ALTER TABLE ADD COLUMN`, plus a one-off bookings table rebuild, after which `config/sqliteSchema.js` adds the Phase 3 columns and tables).
-- **PostgreSQL**: `schema.pg.sql`, applied manually with `node apply_schema_pg.js`. `ensureSchema()` is a no-op in PG mode.
-- A schema change usually has to be made in `database.sql`/`ensureSchema()` **and** `schema.pg.sql`, plus a numbered, additive script in `backend/migrations/` for the existing production database. Apply a migration **before** deploying code that depends on it.
-
-`migrate_sqlite_to_pg.js` and `verify_data_parity.js` are one-time migration tools; `rollback_to_sqlite.md` describes reverting to SQLite.
+### Schema management
+- `schema.pg.sql` is the full schema for a new database (`npm run db:schema` → `apply_schema_pg.js`). The app never changes the schema at startup.
+- Every change also needs a numbered, additive script in `backend/migrations/` for existing databases (production, staging). Apply it to a staging branch first, then to production after a Neon backup branch, **before** deploying code that depends on it.
 
 ### Auth / RBAC (`middleware/auth.js`)
 JWT bearer tokens (HS256, 12 h by default). `protect` verifies the token, then loads the user from the database on every request: inactive or deleted users are rejected, **the role comes from the database, not the token**, and the token's `tv` claim must equal `users.token_version` (bumped on role, status or password change, which ends existing sessions). `authorize(...roles)` gates by role; `admin` is Admin-only. **Admin passes every `authorize` check.** Roles are `Admin`, `Accountant`, `Production Employee`, `Buyer`; legacy names (`worker`, `employee`, `customer`) are mapped by `normalizeRole`. Public registration always creates a `Buyer`.
@@ -77,7 +73,7 @@ Invoices and report exports use `pdfmake` with its embedded virtual fonts (`pdfm
 
 ## Deployment
 - **Vercel** (production): `vercel.json` routes `/api/*` → `api/index.js` and the rest → `frontend/`, and sets security headers (CSP is report-only for now). Needs `DATABASE_URL` (Neon) and `JWT_SECRET`.
-- **Docker**: `Dockerfile` / `docker-compose.yml` run `backend/server.js` on port 5000 with a mounted SQLite file.
-- **Windows portable**: `start.bat`.
+- **Docker**: `Dockerfile` / `docker-compose.yml` run `backend/server.js` on port 5000; `DATABASE_URL` and `JWT_SECRET` must be set.
+- **Windows**: `start.bat` runs the server with `backend/.env`.
 
-Environment template: `backend/.env.example`. `README.md` describes the older SQLite-only portable build and is partly out of date.
+Environment template: `backend/.env.example`.

@@ -1,12 +1,12 @@
 -- =============================================================================
 -- schema.pg.sql — Pyrolysis ERP PostgreSQL Schema
 -- =============================================================================
--- Matches current live SQLite schema, verified procurement lifecycle,
--- automated GST invoicing, stock deduction on shipment, and modernized RBAC.
+-- Full schema for a NEW database (npm run db:schema). Existing databases are
+-- changed only through the numbered scripts in migrations/.
 -- Idempotent: uses IF NOT EXISTS / ON CONFLICT DO NOTHING.
 -- =============================================================================
 
--- ── Compatibility Functions for SQLite-style strftime in PostgreSQL ──────────
+-- ── strftime() compatibility functions (used by existing monthly queries) ────
 CREATE OR REPLACE FUNCTION strftime(fmt text, ts timestamptz)
 RETURNS text AS $$
 BEGIN

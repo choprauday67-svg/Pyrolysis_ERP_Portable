@@ -141,7 +141,7 @@ const generateInvoicePdf = async (invoiceData, items) => {
     throw new Error('At least one invoice item is required to generate PDF.');
   }
 
-  // Fetch company & payment settings from backend SQLite database
+  // Fetch company & payment settings from the settings table
   let settingsMap = {};
   try {
     const settingsRows = await Settings.getAll();
