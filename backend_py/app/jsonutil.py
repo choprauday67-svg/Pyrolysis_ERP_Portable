@@ -127,6 +127,41 @@ def pg_param(value: Any) -> Any:
         return js_string(float(value))
     if isinstance(value, (dt.date, dt.datetime)):
         return value.isoformat()
+    if isinstance(value, list):  # node-pg arrayString(): a PostgreSQL array literal
+        return _pg_array(value)
+    return js_json_stringify(value)
+
+
+def _pg_array(values: list) -> str:
+    parts = []
+    for item in values:
+        if item is None or item is UNDEFINED:
+            parts.append("NULL")
+        elif isinstance(item, list):
+            parts.append(_pg_array(item))
+        else:
+            text = pg_param(item)
+            parts.append('"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"')
+    return "{" + ",".join(parts) + "}"
+
+
+def js_json_stringify(value: Any) -> str:
+    """JSON.stringify for parsed JSON values (numbers written as JavaScript writes them)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return "null"
+        return js_string(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join("null" if v is UNDEFINED else js_json_stringify(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + js_json_stringify(v)
+                              for k, v in value.items() if v is not UNDEFINED) + "}"
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 

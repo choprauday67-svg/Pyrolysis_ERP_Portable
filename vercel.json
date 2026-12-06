@@ -102,6 +102,18 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/invoices/:id/pdf",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/api/invoices",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/invoices/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

@@ -1,18 +1,10 @@
 const db = require('../config/db');
 
+// Phase 5 step 5: list/update/delete moved to FastAPI. Kept for the modules still
+// in Node: bookings (create, cancel, getById), the invoice PDF and reports.
 const Invoice = {
-  getAll: async () => {
-    const [rows] = await db.execute('SELECT * FROM invoices ORDER BY invoice_date DESC, id DESC');
-    return rows;
-  },
-
   getById: async (id) => {
     const [rows] = await db.execute('SELECT * FROM invoices WHERE id = ?', [id]);
-    return rows[0];
-  },
-
-  getByNumber: async (invoiceNumber) => {
-    const [rows] = await db.execute('SELECT * FROM invoices WHERE invoice_number = ?', [invoiceNumber]);
     return rows[0];
   },
 
@@ -71,52 +63,6 @@ const Invoice = {
       [reason, id]
     );
     return result.affectedRows;
-  },
-
-  update: async (id, data) => {
-    const fields = [];
-    const values = [];
-
-    const keys = [
-      'customer_id',
-      'customer_name',
-      'gst_number',
-      'address',
-      'phone',
-      'invoice_date',
-      'taxable_amount',
-      'cgst',
-      'sgst',
-      'igst',
-      'total_amount',
-      'payment_status',
-      'place_of_supply'
-    ];
-
-    keys.forEach((key) => {
-      if (data[key] !== undefined) {
-        fields.push(`${key} = ?`);
-        values.push(data[key]);
-      }
-    });
-
-    if (fields.length === 0) {
-      return 0;
-    }
-
-    values.push(id);
-    const [result] = await db.execute(`UPDATE invoices SET ${fields.join(', ')} WHERE id = ?`, values);
-    return result.affectedRows;
-  },
-
-  delete: async (id) => {
-    const [result] = await db.execute('DELETE FROM invoices WHERE id = ?', [id]);
-    return result.affectedRows;
-  },
-
-  getLastInvoiceNumber: async () => {
-    const [rows] = await db.execute('SELECT invoice_number FROM invoices ORDER BY id DESC LIMIT 1');
-    return rows[0] && rows[0].invoice_number ? rows[0].invoice_number : null;
   },
 
   getSalesGstSummary: async (fromDate, toDate) => {

@@ -36,11 +36,13 @@ MIGRATED_PREFIXES = (
     "/api/production",
     "/api/users",
     "/api/auth",
+    "/api/invoices",  # except GET /api/invoices/:id/pdf, which stays in Express
 )
 # Single paths served by FastAPI (any method): the /api mount of the auth
 # router, and the bare POST /login and /register aliases.
 MIGRATED_PATHS = ("/api/login", "/api/register", "/api/me", "/login", "/register")
-LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "bulk", "status"}
+LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "bulk", "status", "preview", "cancel",
+                    "pdf"}
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",

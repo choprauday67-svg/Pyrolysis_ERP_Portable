@@ -4,7 +4,9 @@ Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
 `expenses`, `rates`, `settings` (step 2); `inventory`, `sales`, `batches`
 (also mounted as `production`) (step 3); `users` and `auth` — sign-in,
 registration and `me` on `/api/auth/*`, `/api/login`, `/api/register`,
-`/api/me` and the bare `POST /login`, `POST /register` (step 4). FastAPI is
+`/api/me` and the bare `POST /login`, `POST /register` (step 4); `invoices`
+except the PDF download `GET /api/invoices/:id/pdf`, which stays in Express
+(pdfmake) until the reports step (step 5). FastAPI is
 now the only token issuer; Node still verifies tokens (`middleware/auth.js`)
 for the modules it serves. Every other module still runs in Express.
 
@@ -75,9 +77,19 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    verified in both directions between the services. Node keeps
    `middleware/auth.js`, `config/jwt.js`, `utils/validation.js` (bookings,
    invoices, `create_admin`) and `bcryptjs` (`create_admin`, demo seeding).
-5. invoices (Decimal port of `utils/money.js` and `utils/gst.js`, invoice
-   numbering, issue/cancel rules) — the PDF service moves with it or stays a
-   Node dependency until the reports step.
+5. **done (step 5):** invoices. `app/money.py` (port of `utils/money.js`
+   with JavaScript double arithmetic, `toPrecision(15)` clean-up and
+   `Math.round`, so every amount is identical — not a Decimal rewrite, which
+   would round differently), `app/gst.py`, `app/invoice_numbering.py` (same
+   `invoice_sequences` counter and the same `invoice_number` advisory lock,
+   so FastAPI and the Node bookings code serialise against each other), and
+   `app/routers/invoices.py` with the Draft → issued → Cancelled rules,
+   compare-and-set 409s and the same transaction boundaries. The PDF route
+   stays in Express (`EXPRESS_ONLY` in the proxy, a `vercel.json` rewrite to
+   `api/index.js` ahead of the invoice rewrites). Node keeps
+   `invoiceModel` `getById/create/cancel/getSalesGstSummary`,
+   `invoiceItemModel` `getByInvoiceId/create`, `invoiceNumbering.js`,
+   `utils/money.js` and `utils/gst.js` for bookings, reports and the PDF.
 6. bookings (order state machine, `booking_events`, refund flag, stock).
 7. dashboard, analytics, reports, PDF/Excel exports (financialService).
 8. Remove Express: FastAPI serves everything; `server.js`, the proxy and Node
@@ -107,7 +119,8 @@ browser ──/api/customers──▶ (local) Express proxy ──▶ FastAPI :8
   `X-Forwarded-For` to Express's `req.ip` (`trust proxy` = 1), so per-IP
   sign-in throttling counts the same address as before. On Vercel the bare
   `/login` and `/register` are not rewritten (they were frontend pages there
-  already).
+  already). Paths in `EXPRESS_ONLY` (now only `GET /api/invoices/:id/pdf`)
+  stay in Express although their prefix is migrated.
 - **Vercel:** `vercel.json` rewrites the migrated prefixes to the Python
   function `api/pyapi.py` (placed before the catch-all `/api/(.*)` rule).
   Python dependencies come from the root `requirements.txt`. **Not yet
@@ -212,7 +225,11 @@ for byte, for every GET and every error case that stops before SQL writes.
    answers, errors such as `23503`, `Math.random`/`random.random` fixed) and
    must produce the same responses, headers and the same SQL with the same
    parameters (timestamps compared as offsets, bcrypt hashes verified rather
-   than compared, tokens decoded). The full
+   than compared, tokens decoded). From step 5 on the stub also logs
+   transaction boundaries (BEGIN/COMMIT/ROLLBACK) and advisory locks, and
+   real-database checks run with `PGOPTIONS="-c
+   default_transaction_read_only=on"` for both services, so an unexpected
+   write fails instead of changing staging. The full
    functional test run happens in the final audit, against a fresh Neon branch.
 
 ## Running locally

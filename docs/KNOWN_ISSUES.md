@@ -8,7 +8,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   `/api/rates`, `/api/settings` (step 2); `/api/inventory`, `/api/sales`,
   `/api/batches` and `/api/production` (step 3); `/api/users`, `/api/auth/*`,
   `/api/login`, `/api/register`, `/api/me`, `POST /login`, `POST /register`
-  (step 4). Same URLs, status codes,
+  (step 4); `/api/invoices` except `GET /api/invoices/:id/pdf` (step 5).
+  Same URLs, status codes,
   messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
   byte-identical to the removed Express controllers for every GET and every
   error case; batch warnings and completion rules identical to the JS
@@ -74,8 +75,34 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   - Lower-casing emails uses Python's `str.lower()`; it differs from JS
     `toLowerCase()` only for a few rare Unicode letters (e.g. `İ`), which
     `isValidEmail`-style addresses don't normally contain.
+- Step 5 (invoices):
+  - **The invoice PDF stays in Express** (pdfmake) until the reports step;
+    every other invoice route is FastAPI. Invoice numbering exists twice
+    (`app/invoice_numbering.py`, and `services/invoiceNumbering.js` for
+    bookings): both use the same counter and the same advisory lock, so they
+    can't hand out the same number, but a change to the format must be made
+    in both.
+  - Checked: 70 stubbed-database scenarios (create Draft/issued, intra/
+    inter-state, legacy amounts, validation, Draft edit and issue, issued
+    edit lock, status changes with stale compare-and-set and rollback,
+    cancel, delete) identical to the removed controller, including SQL,
+    parameters, locks and transaction boundaries; 12,511 money/GST amounts
+    and the GST/GSTIN helpers identical to `utils/money.js`/`utils/gst.js`;
+    real GET/PUT-no-change/refusal cases identical on `staging-phase0` in
+    read-only sessions. Draft paths were checked on the stub only (staging
+    has no drafts).
+  - `pg_param` now sends arrays as PostgreSQL array literals and objects as
+    `JSON.stringify` text, exactly as node-pg does (affects only odd inputs
+    such as an array in a text field, in every migrated module).
+  - Unchanged on purpose: `PUT` on an issued invoice without
+    `payment_status` sets it to `Pending` (the validator defaults it); a
+    non-numeric invoice id is a 500; client-sent amounts are still used for
+    items without `tax_percent` (legacy callers).
+  - On Vercel the rewrite for the PDF is case-sensitive; Express matched
+    `/api/Invoices/1/PDF` too. The frontend uses lower case.
 - Write paths of the migrated modules (create/update/delete, settings and
-  rates saves, sign-in and registration) were not executed against staging (no data changes); they
+  rates saves, sign-in and registration, invoice create/issue/cancel/delete)
+  were not executed against staging (no data changes); they
   are part of the final audit on a fresh Neon branch.
 
 ## Phase 4: PostgreSQL only

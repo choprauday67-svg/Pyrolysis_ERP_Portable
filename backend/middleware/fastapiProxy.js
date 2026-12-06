@@ -25,6 +25,7 @@ const FASTAPI_PREFIXES = [
   '/api/production',
   '/api/users',
   '/api/auth',
+  '/api/invoices',
 ];
 
 // Single paths (the auth router's /api mount) and the bare sign-in aliases.
@@ -32,6 +33,11 @@ const FASTAPI_PREFIXES = [
 // frontend page (SPA fallback).
 const FASTAPI_PATHS = ['/api/login', '/api/register', '/api/me'];
 const FASTAPI_POST_PATHS = ['/login', '/register'];
+
+// Paths under a migrated prefix that Express still serves: the invoice PDF
+// (pdfmake) moves with the reports step. Matched like the Express route
+// (case-insensitive, optional trailing slash).
+const EXPRESS_ONLY = [/^\/api\/invoices\/[^/]+\/pdf\/?$/i];
 
 const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
@@ -41,6 +47,7 @@ const HOP_BY_HOP = new Set([
 function isMigratedPath(path, method = 'GET') {
   const p = String(path || '').toLowerCase(); // Express routes are case-insensitive
   const bare = p.length > 1 ? p.replace(/\/+$/, '') : p; // and ignore a trailing slash
+  if (EXPRESS_ONLY.some((re) => re.test(String(path || '')))) return false;
   if (FASTAPI_PATHS.includes(bare)) return true;
   if (method === 'POST' && FASTAPI_POST_PATHS.includes(bare)) return true;
   return FASTAPI_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/'));
@@ -101,4 +108,4 @@ function createFastApiProxy(options = {}) {
   };
 }
 
-module.exports = { createFastApiProxy, isMigratedPath, FASTAPI_PREFIXES, FASTAPI_PATHS, FASTAPI_POST_PATHS };
+module.exports = { createFastApiProxy, isMigratedPath, FASTAPI_PREFIXES, FASTAPI_PATHS, FASTAPI_POST_PATHS, EXPRESS_ONLY };

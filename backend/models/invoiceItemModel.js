@@ -16,11 +16,6 @@ const InvoiceItem = {
       [invoice_id, product_description, quantity, rate, taxable_amount, cgst, sgst, igst, total_amount, hsn_code, unit]
     );
     return result.insertId;
-  },
-
-  deleteByInvoiceId: async (invoiceId) => {
-    const [result] = await db.execute('DELETE FROM invoice_items WHERE invoice_id = ?', [invoiceId]);
-    return result.affectedRows;
   }
 };
 
