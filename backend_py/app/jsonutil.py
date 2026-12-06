@@ -119,8 +119,7 @@ def pg_param(value: Any) -> Any:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
-        n = _number(float(value)) if isinstance(value, float) else value
-        return "NaN" if n is None else str(n)
+        return js_string(value)  # String(n), e.g. 1e-7 → "1e-7"
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -129,3 +128,106 @@ def pg_param(value: Any) -> Any:
 def js_length(value: str) -> int:
     """String length in UTF-16 code units, as JavaScript counts it."""
     return len(value.encode("utf-16-le")) // 2
+
+
+# ── More JavaScript semantics (Phase 5, step 2) ────────────────────────────────
+import re as _re  # noqa: E402
+
+# Characters String.prototype.trim() removes (WhiteSpace + LineTerminator).
+_JS_WS = ("\t\n\v\f\r          "
+          "        　﻿")
+_JS_DECIMAL = _re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def js_trim(value: str) -> str:
+    return value.strip(_JS_WS)
+
+
+def _string_to_number(s: str) -> float:
+    s = js_trim(s)
+    if s == "":
+        return 0.0
+    if _re.fullmatch(r"[+-]?Infinity", s):
+        return -math.inf if s.startswith("-") else math.inf
+    m = _re.fullmatch(r"0([xXoObB])([0-9a-fA-F]+)", s)
+    if m:
+        base = {"x": 16, "o": 8, "b": 2}[m.group(1).lower()]
+        try:
+            return float(int(m.group(2), base))
+        except ValueError:
+            return math.nan
+    if _JS_DECIMAL.fullmatch(s):
+        return float(s)
+    return math.nan
+
+
+def js_number(value: Any) -> float:
+    """JavaScript Number(value) for JSON values (and undefined)."""
+    if value is UNDEFINED:
+        return math.nan
+    if value is None:
+        return 0.0
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        return _string_to_number(value)
+    if isinstance(value, list):  # Number([x]) → Number(String([x]))
+        return _string_to_number(js_string(value))
+    return math.nan  # plain objects
+
+
+def js_number_to_string(x: float) -> str:
+    """Number.prototype.toString() (ECMAScript Number::toString, radix 10)."""
+    if math.isnan(x):
+        return "NaN"
+    if x == 0:
+        return "0"
+    if math.isinf(x):
+        return "Infinity" if x > 0 else "-Infinity"
+    if x < 0:
+        return "-" + js_number_to_string(-x)
+    # Shortest round-trip digits, as JS uses.
+    digits, exp = repr(float(x)).lower().split("e") if "e" in repr(float(x)).lower() else (repr(float(x)), "0")
+    mant = digits.replace(".", "")
+    point = digits.index(".") if "." in digits else len(digits)
+    lead = len(mant) - len(mant.lstrip("0"))
+    mant = mant.strip("0") or "0"
+    k = len(mant)
+    n = point - lead + int(exp)  # value = 0.mant × 10^n
+    if k <= n <= 21:
+        return mant + "0" * (n - k)
+    if 0 < n <= 21:
+        return mant[:n] + "." + mant[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * (-n) + mant
+    e = n - 1
+    sign = "+" if e >= 0 else "-"
+    body = mant[0] + ("." + mant[1:] if k > 1 else "")
+    return f"{body}e{sign}{abs(e)}"
+
+
+def js_string(value: Any) -> str:
+    """JavaScript String(value) / template-literal interpolation."""
+    if value is UNDEFINED:
+        return "undefined"
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return js_number_to_string(float(value)) if isinstance(value, float) or abs(value) > MAX_SAFE_INTEGER \
+            else str(value)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):  # Array.prototype.join(','): null/undefined → ''
+        return ",".join("" if v is None or v is UNDEFINED else js_string(v) for v in value)
+    return "[object Object]"
+
+
+def js_to_string_method(value: Any) -> str:
+    """value.toString(): like String(value) but throws on null/undefined."""
+    if value is None or value is UNDEFINED:
+        raise TypeError(f"Cannot read properties of {js_string(value)} (reading 'toString')")
+    return js_string(value)

@@ -10,6 +10,38 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/suppliers",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/suppliers/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/expenses",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/expenses/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/rates",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/rates/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/settings",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/settings/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

@@ -1,7 +1,8 @@
 # Phase 5: Express → FastAPI migration plan
 
-Status: **in progress.** Foundation and the `customers` module are migrated
-(Phase 5, step 1). Every other module still runs in Express.
+Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
+`expenses`, `rates`, `settings` (step 2). Every other module still runs in
+Express.
 
 ## Goal and rules
 
@@ -50,9 +51,11 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
 
 1. **customers** — done in step 1 (smallest, no shared logic, proves the
    whole path: auth, RBAC, guard, proxy, serialisation).
-2. suppliers, expenses, rates, settings, market-trends (simple modules; the
-   60 s market timer moves to whichever service then owns the table, never
-   both).
+2. **done (step 2):** suppliers, expenses, rates, settings. Their read
+   helpers `Settings.getAll/get` and `Rates.getRate` stay in Node for the
+   modules that still use them; the write methods moved. market-trends is
+   left for later: its 60 s timer runs inside the Node server, and the timer
+   and the routes should move together.
 3. inventory, sales, batches (needs the `stock` advisory lock and the batch
    rules).
 4. users, then auth (bcrypt hashes are compatible with Python `bcrypt`;
@@ -128,6 +131,14 @@ Known differences, kept on purpose (all edge cases the frontend never hits):
 
 ## Database access
 
+- **Porting SQL:** `app/sqlcompat.py` `execute(conn, sql, params)` behaves
+  like Node's `db.execute`: the SQL is copied unchanged with its `?`
+  placeholders, and parameters are sent as untyped text exactly as node-pg
+  sends them (`String(value)`, JSON for objects, NULL for null/undefined), so
+  PostgreSQL casts and fails the same way. JS semantics needed by ported
+  validation (`Number()`, `String()`, `toString()`, `trim()`, truthiness)
+  are in `app/jsonutil.py`.
+
 - SQLAlchemy 2 Core over psycopg 3 (`app/db.py`). The URL comes from
   `DATABASE_URL`/`POSTGRES_URL` (`postgres://` → `postgresql+psycopg://`);
   SSL is required except for localhost. Pool size `PG_MAX_POOL`; `NullPool` on
@@ -160,6 +171,11 @@ scripts in `backend/migrations/` remain the source of truth; after approval,
 new schema changes become Alembic revisions (and keep a reviewed SQL copy).
 
 ## Checks per module (essential only)
+
+From step 2 on, parity is checked against the **previous Express code
+itself**: the removed controllers are loaded from the parent commit (`git
+show`) and run with fake `req`/`res`; their output must equal FastAPI's byte
+for byte, for every GET and every error case that stops before SQL writes.
 
 1. App imports and starts; routes registered once (no Express router left for
    the prefix).

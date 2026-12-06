@@ -9,15 +9,8 @@ const Settings = {
     get: async (key) => {
         const [rows] = await db.execute('SELECT setting_value FROM settings WHERE setting_key = ?', [key]);
         return rows[0] ? rows[0].setting_value : null;
-    },
-
-    update: async (key, value) => {
-        const [result] = await db.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value',
-            [key, value]
-        );
-        return result.affectedRows;
     }
+    // Writes moved to FastAPI (backend_py/app/routers/settings.py, Phase 5).
 };
 
 module.exports = Settings;

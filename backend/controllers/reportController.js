@@ -1,7 +1,6 @@
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const db = require('../config/db');
-const Expense = require('../models/expenseModel');
 const Invoice = require('../models/invoiceModel');
 const Sales = require('../models/salesModel');
 const Batch = require('../models/batchModel');

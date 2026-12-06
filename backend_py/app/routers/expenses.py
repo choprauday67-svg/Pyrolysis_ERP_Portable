@@ -1,0 +1,108 @@
+"""/api/expenses — ported from backend/routes/expenseRoutes.js,
+controllers/expenseController.js and models/expenseModel.js (removed).
+
+  GET    /api/expenses      Accountant (+Admin)  {success, data: rows} newest date first
+  GET    /api/expenses/:id  Accountant (+Admin)  {success, data} | 404
+  POST   /api/expenses      Accountant (+Admin)  201 {success, data} | 400
+  PUT    /api/expenses/:id  Admin                {success, data} | 404
+  DELETE /api/expenses/:id  Admin                {success, message:'Expense record removed'} | 404
+Unchanged on purpose: a failure returns 500 with the error text, as the
+Express controller did (PostgreSQL's message for database errors); see
+docs/KNOWN_ISSUES.md. PUT sets type, amount and date from the body as given
+(missing ones become NULL and fail in the database), as before.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+
+from ..auth import CurrentUser, require_admin, require_roles
+from ..db import connection, transaction
+from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_truthy
+from ..sqlcompat import db_error_message, execute
+
+log = logging.getLogger("pyrolysis.expenses")
+router = APIRouter(prefix="/api/expenses")
+
+
+class _JsError(Exception):
+    """An error whose message the Express controller would have sent as-is."""
+
+
+def _fields(body: Any, holder: str):
+    if body is UNDEFINED or body is None:
+        raise _JsError(f"Cannot destructure property 'type' of '{holder}' as it is "
+                       f"{'undefined' if body is UNDEFINED else 'null'}.")
+    return js_get(body, "type"), js_get(body, "amount"), js_get(body, "date")
+
+
+def _failure(err: Exception):
+    log.error("Expense error: %s", err)
+    return error_response(500, str(err) if isinstance(err, _JsError) else db_error_message(err))
+
+
+@router.get("")
+def get_expenses(_: CurrentUser = Depends(require_roles("Accountant"))):
+    try:
+        with connection() as conn:
+            rows = execute(conn, "SELECT * FROM expenses ORDER BY date DESC")
+        return api_response({"success": True, "data": rows})
+    except Exception as err:
+        return _failure(err)
+
+
+@router.get("/{expense_id}")
+def get_expense(expense_id: str, _: CurrentUser = Depends(require_roles("Accountant"))):
+    try:
+        with connection() as conn:
+            rows = execute(conn, "SELECT * FROM expenses WHERE id = ?", [expense_id])
+        if not rows:
+            return error_response(404, "Expense record not found")
+        return api_response({"success": True, "data": rows[0]})
+    except Exception as err:
+        return _failure(err)
+
+
+@router.post("")
+def create_expense(request: Request, _: CurrentUser = Depends(require_roles("Accountant"))):
+    try:
+        type_, amount, date = _fields(request.state.body, "req.body")
+        if not (js_truthy(type_) and js_truthy(amount) and js_truthy(date)):
+            return error_response(400, "Please provide type, amount, and date")
+        with transaction() as conn:
+            new_id = execute(conn, "INSERT INTO expenses (type, amount, date) VALUES (?, ?, ?)",
+                             [type_, amount, date])["insertId"]
+            rows = execute(conn, "SELECT * FROM expenses WHERE id = ?", [new_id])
+        return api_response({"success": True, "data": rows[0] if rows else None}, status_code=201)
+    except Exception as err:
+        return _failure(err)
+
+
+@router.put("/{expense_id}")
+def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(require_admin)):
+    try:
+        type_, amount, date = _fields(request.state.body, "data")
+        with transaction() as conn:
+            affected = execute(conn, "UPDATE expenses SET type = ?, amount = ?, date = ? WHERE id = ?",
+                               [type_, amount, date, expense_id])["affectedRows"]
+            if affected == 0:
+                return error_response(404, "Expense record not found")
+            rows = execute(conn, "SELECT * FROM expenses WHERE id = ?", [expense_id])
+        return api_response({"success": True, "data": rows[0] if rows else None})
+    except Exception as err:
+        return _failure(err)
+
+
+@router.delete("/{expense_id}")
+def delete_expense(expense_id: str, _: CurrentUser = Depends(require_admin)):
+    try:
+        with transaction() as conn:
+            affected = execute(conn, "DELETE FROM expenses WHERE id = ?", [expense_id])["affectedRows"]
+        if affected == 0:
+            return error_response(404, "Expense record not found")
+        return api_response({"success": True, "message": "Expense record removed"})
+    except Exception as err:
+        return _failure(err)

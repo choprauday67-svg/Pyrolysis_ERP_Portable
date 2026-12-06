@@ -24,7 +24,13 @@ log = logging.getLogger("pyrolysis.api")
 
 # Prefixes served by FastAPI. Keep in step with FASTAPI_PREFIXES in
 # backend/middleware/fastapiProxy.js and the rewrites in vercel.json.
-MIGRATED_PREFIXES = ("/api/customers",)
+MIGRATED_PREFIXES = (
+    "/api/customers",
+    "/api/suppliers",
+    "/api/expenses",
+    "/api/rates",
+    "/api/settings",
+)
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",

@@ -4,16 +4,18 @@
 
 Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
 
-- **Migrated:** `/api/customers` only (same URLs, status codes, messages and
-  JSON; checked read-only against `staging-phase0`, byte-identical list
-  response). Everything else is still Express.
+- **Migrated:** `/api/customers` (step 1); `/api/suppliers`, `/api/expenses`,
+  `/api/rates`, `/api/settings` (step 2). Same URLs, status codes, messages
+  and JSON; checked read-only against `staging-phase0` (step 2: byte-identical
+  to the removed Express controllers for every GET and every error case).
+  Everything else is still Express.
 - **Running locally now needs two processes:** Express and the FastAPI
-  service (`backend_py`). Without FastAPI, `/api/customers` returns 502
-  `API service unavailable`, and the `rbac`/`system` test suites fail on the
-  customers checks.
-- **Vercel:** `vercel.json` sends `/api/customers` to the Python function
-  `api/pyapi.py`. **Not verified on Vercel yet**; deploy a preview and check
-  `/api/customers` before production.
+  service (`backend_py`). Without FastAPI the migrated routes return 502
+  `API service unavailable` (the dashboard then shows no settings, rates or
+  expenses), and the `rbac`/`system` test suites fail on those checks.
+- **Vercel:** `vercel.json` sends the migrated prefixes to the Python
+  function `api/pyapi.py`. **Not verified on Vercel yet**; deploy a preview
+  and check them before production.
 - **Both services must share `JWT_SECRET`.** FastAPI refuses to start without
   a strong one (Express in development would invent a random one, and its
   tokens would then fail in FastAPI).
@@ -23,9 +25,23 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   500 (`Unable to create customer` / `Unable to update customer`) rather than
   a 409; a non-numeric customer id is still a 500. Changing them is an API
   change for later.
-- Write paths of `/api/customers` (create/update/delete) were not executed
-  against staging (no data changes); they are part of the final audit on a
-  fresh Neon branch.
+- Unchanged on purpose in step 2 (kept identical; candidates for a later,
+  deliberate API change):
+  - `/api/expenses` errors return 500 with the error text (PostgreSQL's
+    message, e.g. `invalid input syntax for type integer: "abc"`), as the
+    Express controller did. This exposes database messages to signed-in
+    Accountants/Admins.
+  - `PUT /api/expenses/:id` writes type, amount and date as sent; a missing
+    field becomes NULL and fails with a 500 (no 400 check).
+  - `/api/rates` 500 bodies have no `success` field; `POST /api/rates`
+    accepts any `product_type`/`unit_price` without validation.
+  - `POST /api/settings/bulk` accepts any key.
+- Small internal difference: a supplier create/update (duplicate check,
+  write, read-back) now runs in one transaction instead of three separate
+  statements. The responses are the same.
+- Write paths of the migrated modules (create/update/delete, settings and
+  rates saves) were not executed against staging (no data changes); they
+  are part of the final audit on a fresh Neon branch.
 
 ## Phase 4: PostgreSQL only
 

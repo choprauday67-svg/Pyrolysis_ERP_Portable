@@ -19,20 +19,21 @@ from .config import get_settings
 from .errors import ApiError, express_not_found_html
 from .jsonutil import error_response
 from .middleware import BodyMiddleware, SecurityMiddleware
-from .routers import customers
+from .routers import customers, expenses, rates, settings, suppliers
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("pyrolysis.api")
 
 
 def create_app() -> FastAPI:
-    settings = get_settings()  # fails fast without DATABASE_URL / a strong JWT_SECRET
+    cfg = get_settings()  # fails fast without DATABASE_URL / a strong JWT_SECRET
 
     # No /docs, /redoc or /openapi.json: Express exposes no such routes.
     app = FastAPI(title="Pyrolysis ERP API", docs_url=None, redoc_url=None,
                   openapi_url=None, redirect_slashes=False)
 
-    app.include_router(customers.router)
+    for module in (customers, suppliers, expenses, rates, settings):
+        app.include_router(module.router)
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError):
@@ -60,11 +61,11 @@ def create_app() -> FastAPI:
         return error_response(500, "Internal Server Error")
 
     # add_middleware wraps: the last one added runs first.
-    app.add_middleware(BodyMiddleware, limit=settings.body_limit)
-    if settings.cors_origins:
+    app.add_middleware(BodyMiddleware, limit=cfg.body_limit)
+    if cfg.cors_origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=settings.cors_origins,
+            allow_origins=cfg.cors_origins,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Content-Type", "Authorization"],
             allow_credentials=False,

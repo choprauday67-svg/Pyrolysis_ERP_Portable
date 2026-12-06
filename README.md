@@ -33,7 +33,8 @@ database. **PostgreSQL is the only supported database.**
    .venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-server-header
    ```
 
-   Express forwards the migrated routes (currently `/api/customers`) to it.
+   Express forwards the migrated routes (currently customers, suppliers,
+   expenses, rates and settings) to it.
 6. Open `http://localhost:5000`.
 
 The server refuses to start without `DATABASE_URL`.

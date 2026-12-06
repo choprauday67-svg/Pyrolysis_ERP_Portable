@@ -13,7 +13,13 @@
 const http = require('http');
 const https = require('https');
 
-const FASTAPI_PREFIXES = ['/api/customers'];
+const FASTAPI_PREFIXES = [
+  '/api/customers',
+  '/api/suppliers',
+  '/api/expenses',
+  '/api/rates',
+  '/api/settings',
+];
 
 const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',

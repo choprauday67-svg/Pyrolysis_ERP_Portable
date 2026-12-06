@@ -64,18 +64,15 @@ app.use('/api/auth', authRoutes);
 app.use('/api', authRoutes);
 app.post('/register', registerUser);
 app.post('/login', loginUser);
-app.use('/api/suppliers', require('./routes/supplierRoutes'));
-app.use('/api/settings', require('./routes/settingsRoutes'));
-app.use('/api/rates', require('./routes/ratesRoutes'));
 app.use('/api/inventory', require('./routes/inventoryRoutes'));
 app.use('/api/production', require('./routes/batchRoutes'));
 app.use('/api/batches', require('./routes/batchRoutes'));
 app.use('/api/sales', require('./routes/salesRoutes'));
-app.use('/api/expenses', require('./routes/expenseRoutes'));
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/bookings', require('./routes/bookingRoutes'));
 app.use('/api/market-trends', require('./routes/commodityTrendRoutes'));
-// /api/customers is served by FastAPI (backend_py/app/routers/customers.py).
+// Served by FastAPI (backend_py/app/routers/): /api/customers, /api/suppliers,
+// /api/expenses, /api/rates, /api/settings — see middleware/fastapiProxy.js.
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
