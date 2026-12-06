@@ -7,11 +7,15 @@ const Invoice = require('../models/invoiceModel');
 const InvoiceItem = require('../models/invoiceItemModel');
 const Customer = require('../models/customerModel');
 const Sales = require('../models/salesModel');
+const db = require('../config/db');
+const { todayLocal } = require('../utils/dateRange');
 const inventoryService = require('../services/inventoryService');
 const { generateInvoicePdf } = require('../services/invoicePdfService');
 
 const safeNumber = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const round2 = (v) => Math.round((safeNumber(v) + Number.EPSILON) * 100) / 100;
+// Money is rounded and taxed in whole paise (utils/money.js), not with float maths.
+const { round2, gstBreakdown } = require('../utils/money');
+const GST_RATE_PERCENT = 18;
 
 const createInvoiceNumber = async () => {
   const lastNumber = await Invoice.getLastInvoiceNumber();
@@ -52,9 +56,12 @@ exports.createBooking = async (req, res) => {
 
         // Authoritative Backend Calculation
         const rate = parseFloat(unitRate);
-        const taxableAmount = round2(rate * numQty);
-        const taxAmount = round2(taxableAmount * 0.18); // 18% Statutory GST
-        const grandTotal = round2(taxableAmount + taxAmount);
+        // 18% GST as 9% CGST + 9% SGST, each rounded to the paisa — the same
+        // split the invoice uses on acceptance, so invoice total = amount paid.
+        const gst = gstBreakdown(rate * numQty, GST_RATE_PERCENT);
+        const taxableAmount = gst.taxable;
+        const taxAmount = gst.tax;
+        const grandTotal = gst.total;
 
         // Initial state
         let paymentStatus = 'Pending';
@@ -247,12 +254,23 @@ exports.acceptBooking = async (req, res) => {
             }
         }
 
-        // 1. Generate unique invoice number
-        const invoiceNumber = await createInvoiceNumber();
-        const taxable = booking.taxable_amount || round2(booking.unit_price * booking.quantity);
-        const cgst = round2(taxable * 0.09); // 9% CGST
-        const sgst = round2(taxable * 0.09); // 9% SGST
-        const totalAmount = round2(taxable + cgst + sgst);
+        // Amounts are converted explicitly: on PostgreSQL they used to arrive as
+        // strings, and taxable + cgst + sgst concatenated them, so the invoice
+        // total silently dropped the tax (C3).
+        // 9% CGST + 9% SGST, computed in whole paise (utils/money.js).
+        const gst = gstBreakdown(
+            safeNumber(booking.taxable_amount) || safeNumber(booking.unit_price) * safeNumber(booking.quantity),
+            GST_RATE_PERCENT
+        );
+        const taxable = gst.taxable;
+        const cgst = gst.cgst;
+        const sgst = gst.sgst;
+        const totalAmount = gst.total;
+        if (booking.grand_total != null && round2(booking.grand_total) !== totalAmount) {
+            // Bookings are priced with the same helper, so this means an older or
+            // edited booking; the invoice still carries the correct GST figures.
+            console.warn(`acceptBooking: booking ${bookingId} grand_total ${booking.grand_total} differs from invoice total ${totalAmount}`);
+        }
 
         // 2. Check/create customer directory entry if not existing
         let customerId = null;
@@ -263,24 +281,6 @@ exports.acceptBooking = async (req, res) => {
             }
         } catch (_) {}
 
-        // 3. Create Invoice Record
-        const invoiceId = await Invoice.create({
-            invoice_number: invoiceNumber,
-            customer_id: customerId,
-            customer_name: booking.customer_name || 'Valued Buyer',
-            gst_number: 'URP (Unregistered / Plant Booking)',
-            address: booking.delivery_address || 'Plant Gate Dispatch, Antri, Gwalior',
-            phone: 'Contact On File',
-            invoice_date: new Date().toISOString().slice(0, 10),
-            taxable_amount: taxable,
-            cgst,
-            sgst,
-            igst: 0,
-            total_amount: totalAmount,
-            payment_status: 'Paid'
-        });
-
-        // 4. Create Invoice Item (Line item matching commodity)
         const hsnMap = {
             'Oil': '3811',
             'Pyrolysis Oil': '3811',
@@ -299,24 +299,74 @@ exports.acceptBooking = async (req, res) => {
         const hsn = hsnMap[booking.product_type] || '3811';
         const unit = unitMap[booking.product_type] || 'units';
 
-        await InvoiceItem.create({
-            invoice_id: invoiceId,
-            product_description: `${booking.product_type} (Recovered Secondary Commodity)`,
-            quantity: booking.quantity,
-            rate: booking.unit_price,
-            taxable_amount: taxable,
-            cgst,
-            sgst,
-            igst: 0,
-            total_amount: totalAmount
-        });
+        // Invoice, line item and booking link are written in one transaction:
+        // either all three exist or none does. The invoice_number lock stops two
+        // requests from taking the same number; the booking link only succeeds
+        // while the booking has no invoice, so a double click cannot create two.
+        let invoiceId;
+        let invoiceNumber;
+        try {
+            ({ invoiceId, invoiceNumber } = await db.withTransaction(async (tx) => {
+                await tx.lock('invoice_number');
+                const number = await createInvoiceNumber();
 
-        // 5. Link Invoice to Booking and transition status to 'Accepted'
-        await Booking.linkInvoice(bookingId, {
-            invoice_id: invoiceId,
-            invoice_number: invoiceNumber
-        });
+                // 3. Create Invoice Record
+                const newInvoiceId = await Invoice.create({
+                    invoice_number: number,
+                    customer_id: customerId,
+                    customer_name: booking.customer_name || 'Valued Buyer',
+                    gst_number: 'URP (Unregistered / Plant Booking)',
+                    address: booking.delivery_address || 'Plant Gate Dispatch, Antri, Gwalior',
+                    phone: 'Contact On File',
+                    invoice_date: todayLocal(),
+                    taxable_amount: taxable,
+                    cgst,
+                    sgst,
+                    igst: 0,
+                    total_amount: totalAmount,
+                    payment_status: 'Paid'
+                });
 
+                // 4. Create Invoice Item (Line item matching commodity)
+                await InvoiceItem.create({
+                    invoice_id: newInvoiceId,
+                    product_description: `${booking.product_type} (Recovered Secondary Commodity)`,
+                    quantity: safeNumber(booking.quantity),
+                    rate: safeNumber(booking.unit_price),
+                    taxable_amount: taxable,
+                    cgst,
+                    sgst,
+                    igst: 0,
+                    total_amount: totalAmount
+                });
+
+                // 5. Link Invoice to Booking and transition status to 'Accepted'
+                const linked = await Booking.linkInvoice(bookingId, {
+                    invoice_id: newInvoiceId,
+                    invoice_number: number
+                });
+                if (linked !== 1) {
+                    const conflict = new Error('Booking was invoiced by another request');
+                    conflict.code = 'ALREADY_INVOICED';
+                    throw conflict;
+                }
+                return { invoiceId: newInvoiceId, invoiceNumber: number };
+            }));
+        } catch (txErr) {
+            if (txErr.code === 'ALREADY_INVOICED') {
+                // Everything from this attempt was rolled back; return the invoice
+                // the other request created, as the idempotency check above does.
+                const current = await Booking.getById(bookingId);
+                const existingInv = current && current.invoice_id ? await Invoice.getById(current.invoice_id) : null;
+                return res.json({
+                    success: true,
+                    message: "Order already accepted and invoiced",
+                    invoice: existingInv,
+                    booking: current
+                });
+            }
+            throw txErr;
+        }
         const createdInvoice = await Invoice.getById(invoiceId);
         const updatedBooking = await Booking.getById(bookingId);
 
@@ -408,32 +458,53 @@ exports.updateBookingStatus = async (req, res) => {
                 salesProductType = 'Steel';
             }
 
-            // 2. Check available stock before shipment
-            const currentStock = await inventoryService.getCurrentStock();
-            const availableStock = Number(currentStock[stockKey] || 0);
             const requiredQty = Number(booking.quantity || 0);
+            const orderRef = booking.order_ref || (`#BK-${String(booking.id).padStart(4, '0')}`);
+            const movementDesc = `Order ${orderRef} | ${booking.customer_name || 'Buyer'} | Shipped`;
 
-            if (availableStock < requiredQty) {
+            // 2–3. Stock check, stock movement and status change in one transaction.
+            // The 'stock' lock makes concurrent shipments check stock one at a time
+            // (no overselling), and markShipped only succeeds once per booking
+            // (no double deduction). Any failure rolls everything back.
+            const outcome = await db.withTransaction(async (tx) => {
+                await tx.lock('stock');
+
+                const currentStock = await inventoryService.getCurrentStock();
+                const availableStock = Number(currentStock[stockKey] || 0);
+                if (availableStock < requiredQty) {
+                    return { insufficient: true, availableStock };
+                }
+
+                const marked = await Booking.markShipped(id, { reason });
+                if (marked !== 1) {
+                    return { alreadyShipped: true };
+                }
+
+                await Sales.create({
+                    product_type: salesProductType,
+                    quantity: requiredQty,
+                    price_per_unit: Number(booking.unit_price || 0),
+                    buyer: movementDesc,
+                    date: todayLocal()
+                });
+                return { shipped: true };
+            });
+
+            if (outcome.insufficient) {
+                const availableStock = outcome.availableStock;
                 return res.status(400).json({
                     success: false,
                     message: `Insufficient stock for shipment: Available ${commodityDisplayName} stock is ${availableStock.toLocaleString('en-IN')} ${commodityUnit}, but required quantity is ${requiredQty.toLocaleString('en-IN')} ${commodityUnit}. Shipment cannot be processed.`
                 });
             }
-
-            // 3. Record inventory movement in sales table & mark Shipped atomically
-            const orderRef = booking.order_ref || (`#BK-${String(booking.id).padStart(4, '0')}`);
-            const movementDesc = `Order ${orderRef} | ${booking.customer_name || 'Buyer'} | Shipped`;
-            const todayDate = new Date().toISOString().slice(0, 10);
-
-            await Sales.create({
-                product_type: salesProductType,
-                quantity: requiredQty,
-                price_per_unit: Number(booking.unit_price || 0),
-                buyer: movementDesc,
-                date: todayDate
-            });
-
-            await Booking.markShipped(id, { reason });
+            if (outcome.alreadyShipped) {
+                const current = await Booking.getById(id);
+                return res.json({
+                    success: true,
+                    message: `Order is already marked as ${current ? current.status : 'Shipped'}`,
+                    booking: current
+                });
+            }
 
             const updated = await Booking.getById(id);
             return res.json({ 

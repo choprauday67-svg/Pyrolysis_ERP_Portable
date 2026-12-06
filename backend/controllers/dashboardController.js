@@ -6,6 +6,7 @@ const CommodityTrend = require('../models/commodityTrendModel');
 const db = require('../config/db');
 const financialService = require('../services/financialService');
 const inventoryService = require('../services/inventoryService');
+const { todayLocal, addDays, monthRange, currentMonthLocal } = require('../utils/dateRange');
 
 exports.getDashboardStats = async (req, res) => {
   try {
@@ -153,6 +154,12 @@ exports.getDashboardStats = async (req, res) => {
 // ── NEW: Production KPIs endpoint ─────────────────────────────────────────────
 exports.getProductionKPIs = async (req, res) => {
   try {
+    // Date boundaries in the plant's time zone, passed as parameters so the
+    // queries run unchanged on PostgreSQL and SQLite.
+    const today = todayLocal();
+    const tomorrow = addDays(today, 1);
+    const thirtyDaysAgo = addDays(today, -30);
+    const thisMonth = monthRange(currentMonthLocal());
     // All-time totals from completed batches
     const [allTimeRows] = await db.execute(`
       SELECT
@@ -193,9 +200,9 @@ exports.getProductionKPIs = async (req, res) => {
         COUNT(*)                          as batches,
         AVG(CASE WHEN input_tyres > 0 THEN (oil_output / input_tyres) * 100 ELSE 0 END) as avg_yield
       FROM batches WHERE status = 'Completed'
-        AND date >= date('now', '-30 days')
+        AND date >= ?
       GROUP BY date ORDER BY date DESC LIMIT 30
-    `);
+    `, [thirtyDaysAgo]);
 
     // Today's production
     const [todayRows] = await db.execute(`
@@ -206,8 +213,8 @@ exports.getProductionKPIs = async (req, res) => {
         COALESCE(SUM(gas_output),    0) as gas,
         COALESCE(SUM(input_tyres),   0) as tyres,
         COUNT(*)                         as batches
-      FROM batches WHERE (substr(date, 1, 10) = date('now') OR substr(date, 1, 10) = date('now', 'localtime'))
-    `);
+      FROM batches WHERE date >= ? AND date < ?
+    `, [today, tomorrow]);
 
     // This month's production
     const [thisMonthRows] = await db.execute(`
@@ -219,8 +226,8 @@ exports.getProductionKPIs = async (req, res) => {
         COALESCE(SUM(input_tyres),   0) as tyres,
         COUNT(*)                         as batches
       FROM batches WHERE status = 'Completed'
-        AND strftime('%Y-%m', date) = strftime('%Y-%m', 'now')
-    `);
+        AND date >= ? AND date < ?
+    `, [thisMonth.start, thisMonth.end]);
 
     // Machine utilization
     const [utilRows] = await db.execute(`
@@ -316,19 +323,22 @@ exports.searchTelemetry = async (req, res) => {
     if (!term || term.trim() === '') {
       return res.json({ results: [] });
     }
-    const safeTerm = `%${term}%`;
+    // Case-insensitive on both engines (PostgreSQL LIKE is case-sensitive);
+    // % and _ typed by the user are matched literally.
+    const escaped = term.trim().toLowerCase().replace(/[!%_]/g, (c) => '!' + c);
+    const safeTerm = `%${escaped}%`;
     const results = [];
 
     // Search Customers
-    const [customers] = await db.execute(`SELECT name, phone FROM customers WHERE name LIKE ?`, [safeTerm]);
+    const [customers] = await db.execute(`SELECT name, phone FROM customers WHERE LOWER(name) LIKE ? ESCAPE '!'`, [safeTerm]);
     customers.forEach(c => results.push({ type: 'Customer', name: c.name, details: c.phone || 'N/A', url: '/customers.html' }));
 
     // Search Invoices
-    const [invoices] = await db.execute(`SELECT invoice_number, customer_name, total_amount, payment_status FROM invoices WHERE invoice_number LIKE ? OR customer_name LIKE ?`, [safeTerm, safeTerm]);
+    const [invoices] = await db.execute(`SELECT invoice_number, customer_name, total_amount, payment_status FROM invoices WHERE LOWER(invoice_number) LIKE ? ESCAPE '!' OR LOWER(customer_name) LIKE ? ESCAPE '!'`, [safeTerm, safeTerm]);
     invoices.forEach(i => results.push({ type: 'Invoice', name: i.invoice_number, details: `${i.customer_name} - ₹${i.total_amount} (${i.payment_status})`, url: '/invoice.html' }));
 
     // Search Batches
-    const [batches] = await db.execute(`SELECT batch_number, status FROM batches WHERE batch_number LIKE ?`, [safeTerm]);
+    const [batches] = await db.execute(`SELECT batch_number, status FROM batches WHERE LOWER(batch_number) LIKE ? ESCAPE '!'`, [safeTerm]);
     batches.forEach(b => results.push({ type: 'Batch', name: b.batch_number, details: b.status, url: '/reports.html' }));
 
     // Search Inventory
@@ -336,16 +346,17 @@ exports.searchTelemetry = async (req, res) => {
       SELECT i.type as material_type, s.name as supplier_name, i.weight 
       FROM inventory i 
       LEFT JOIN suppliers s ON i.supplier_id = s.id 
-      WHERE i.type LIKE ? OR s.name LIKE ?
+      WHERE LOWER(i.type) LIKE ? ESCAPE '!' OR LOWER(s.name) LIKE ? ESCAPE '!'
     `, [safeTerm, safeTerm]);
     inventory.forEach(inv => results.push({ type: 'Inventory', name: inv.material_type, details: `${inv.supplier_name || 'Unknown Supplier'} - ${inv.weight}kg`, url: '/reports.html' }));
 
     // Search Expenses
-    const [expenses] = await db.execute(`SELECT type, amount, date FROM expenses WHERE type LIKE ? OR amount LIKE ?`, [safeTerm, safeTerm]);
+    // amount is numeric on PostgreSQL: compare its text form so searching "1000" still finds amounts.
+    const [expenses] = await db.execute(`SELECT type, amount, date FROM expenses WHERE LOWER(type) LIKE ? ESCAPE '!' OR CAST(amount AS TEXT) LIKE ? ESCAPE '!'`, [safeTerm, safeTerm]);
     expenses.forEach(e => results.push({ type: 'Expense', name: e.type, details: `₹${e.amount} on ${e.date}`, url: '/reports.html' }));
 
     // Search Suppliers
-    const [suppliers] = await db.execute(`SELECT name, contact FROM suppliers WHERE name LIKE ? OR contact LIKE ?`, [safeTerm, safeTerm]);
+    const [suppliers] = await db.execute(`SELECT name, contact FROM suppliers WHERE LOWER(name) LIKE ? ESCAPE '!' OR LOWER(contact) LIKE ? ESCAPE '!'`, [safeTerm, safeTerm]);
     suppliers.forEach(s => results.push({ type: 'Supplier', name: s.name, details: s.contact || 'N/A', url: '/reports.html' }));
 
     res.json({ results });

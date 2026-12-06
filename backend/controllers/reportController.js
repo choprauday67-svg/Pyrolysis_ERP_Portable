@@ -6,20 +6,25 @@ const Invoice = require('../models/invoiceModel');
 const Sales = require('../models/salesModel');
 const Batch = require('../models/batchModel');
 const financialService = require('../services/financialService');
+const { todayLocal, currentMonthLocal, addDays, isValidDate } = require('../utils/dateRange');
 
 const formatCurrency = (value) => `₹ ${Number(value || 0).toFixed(2)}`;
 
+// Returns 'YYYY-MM-DD', or null when the value is missing or not a date
+// (previously an invalid date threw and the endpoint answered 500).
 const parseDateInput = (value) => {
   if (!value) return null;
-  return new Date(value).toISOString().slice(0, 10);
+  if (isValidDate(value)) return value;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
 };
 
 exports.getDailyProductionReport = async (req, res) => {
   try {
-    const dateFilter = parseDateInput(req.query.date) || new Date().toISOString().slice(0, 10);
+    const dateFilter = parseDateInput(req.query.date) || todayLocal();
     const [rows] = await db.execute(
-      `SELECT * FROM batches WHERE date(date) = ? ORDER BY date DESC`,
-      [dateFilter]
+      `SELECT * FROM batches WHERE date >= ? AND date < ? ORDER BY date DESC`,
+      [dateFilter, addDays(dateFilter, 1)]
     );
 
     res.json({ success: true, report: rows, date: dateFilter });
@@ -34,7 +39,7 @@ const { PRODUCTION_COST_PER_UNIT: costByProduct, DEFAULT_UNIT_COST } = financial
 
 exports.getMonthlyProfitReport = async (req, res) => {
   try {
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
+    const month = req.query.month || currentMonthLocal();
 
     // Get the authoritative financial snapshot for the month
     const financials = await financialService.getMonthlyFinancialSnapshot(month);
@@ -96,7 +101,7 @@ exports.getProductRevenueReport = async (req, res) => {
 exports.getExpenseReport = async (req, res) => {
   try {
     const from = parseDateInput(req.query.from) || '1970-01-01';
-    const to = parseDateInput(req.query.to) || new Date().toISOString().slice(0, 10);
+    const to = parseDateInput(req.query.to) || todayLocal();
     const [rows] = await db.execute(
       `SELECT * FROM expenses WHERE date(date) BETWEEN ? AND ? ORDER BY date DESC`,
       [from, to]
@@ -111,7 +116,7 @@ exports.getExpenseReport = async (req, res) => {
 exports.getGstSalesReport = async (req, res) => {
   try {
     const from = parseDateInput(req.query.from) || '1970-01-01';
-    const to = parseDateInput(req.query.to) || new Date().toISOString().slice(0, 10);
+    const to = parseDateInput(req.query.to) || todayLocal();
     const report = await Invoice.getSalesGstSummary(from, to);
     res.json({ success: true, report, range: { from, to } });
   } catch (err) {
@@ -122,10 +127,10 @@ exports.getGstSalesReport = async (req, res) => {
 
 exports.exportDailyProductionCsv = async (req, res) => {
   try {
-    const dateFilter = parseDateInput(req.query.date) || new Date().toISOString().slice(0, 10);
+    const dateFilter = parseDateInput(req.query.date) || todayLocal();
     const [rows] = await db.execute(
-      'SELECT * FROM batches WHERE (date(date) = ? OR substr(date, 1, 10) = ?) ORDER BY date DESC',
-      [dateFilter, dateFilter]
+      'SELECT * FROM batches WHERE date >= ? AND date < ? ORDER BY date DESC',
+      [dateFilter, addDays(dateFilter, 1)]
     );
 
     const escapeCsv = (val) => {
@@ -173,7 +178,7 @@ exports.exportDailyProductionCsv = async (req, res) => {
 
 exports.exportMonthlyProfitExcel = async (req, res) => {
   try {
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
+    const month = req.query.month || currentMonthLocal();
 
     // Get the authoritative financial snapshot for the month
     const financials = await financialService.getMonthlyFinancialSnapshot(month);
@@ -212,7 +217,7 @@ exports.exportMonthlyProfitExcel = async (req, res) => {
 exports.exportGstSalesPdf = async (req, res) => {
   try {
     const from = parseDateInput(req.query.from) || '1970-01-01';
-    const to = parseDateInput(req.query.to) || new Date().toISOString().slice(0, 10);
+    const to = parseDateInput(req.query.to) || todayLocal();
     const report = await Invoice.getSalesGstSummary(from, to);
     const doc = new PDFDocument({ size: 'A4', margin: 40 });
 

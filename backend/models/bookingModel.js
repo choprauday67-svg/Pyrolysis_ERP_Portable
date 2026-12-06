@@ -3,7 +3,9 @@
 const db = require('../config/db');
 
 const Booking = {
-    create: async (data) => {
+    // Insert + order_ref update run in one transaction, so a booking never
+    // exists without its order reference.
+    create: async (data) => db.withTransaction(async () => {
         const {
             user_id,
             product_type,
@@ -50,7 +52,7 @@ const Booking = {
         await db.execute('UPDATE bookings SET order_ref = ? WHERE id = ?', [orderRef, insertId]);
 
         return insertId;
-    },
+    }),
 
     getById: async (id) => {
         const [rows] = await db.execute(`
@@ -145,7 +147,7 @@ const Booking = {
                 invoice_number = ?,
                 status = 'Accepted',
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND invoice_id IS NULL
         `, [invoice_id, invoice_number, id]);
         return result.affectedRows;
     },
@@ -169,7 +171,7 @@ const Booking = {
                 shipped_at = CURRENT_TIMESTAMP,
                 rejection_reason = COALESCE(?, rejection_reason),
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND COALESCE(stock_deducted, 0) = 0
         `, [reason || null, id]);
         return result.affectedRows;
     },

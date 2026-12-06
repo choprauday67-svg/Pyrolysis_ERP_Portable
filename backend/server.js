@@ -357,6 +357,16 @@ function ensureSchema() {
             console.log('✅ Migrated bookings table schema with separate payment & order lifecycle');
         }
 
+        // The rebuild above drops shipment columns that config/db.js adds before it
+        // runs, so on a fresh SQLite database shipping failed with
+        // "no such column: stock_deducted". Re-add them (matches schema.pg.sql).
+        const bookingColsAfter = rawDb.prepare("PRAGMA table_info(bookings)").all();
+        if (bookingColsAfter.length && !bookingColsAfter.some(c => c.name === 'stock_deducted')) {
+            rawDb.prepare("ALTER TABLE bookings ADD COLUMN stock_deducted INTEGER DEFAULT 0").run();
+        }
+        if (bookingColsAfter.length && !bookingColsAfter.some(c => c.name === 'shipped_at')) {
+            rawDb.prepare("ALTER TABLE bookings ADD COLUMN shipped_at DATETIME").run();
+        }
         // Ensure invoices table has booking_id and order_ref
         const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();
         if (!invCols.some(c => c.name === 'booking_id')) {

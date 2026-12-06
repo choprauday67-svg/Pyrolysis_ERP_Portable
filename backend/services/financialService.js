@@ -101,7 +101,7 @@ async function getMonthlyFinancialSnapshot(month) {
  */
 async function getMonthlyEstimatedProductionCost(month) {
   const [salesRows] = await db.execute(
-    "SELECT product_type, SUM(quantity) as qty FROM sales WHERE strftime('%Y-%m', date) = ?",
+    "SELECT product_type, SUM(quantity) as qty FROM sales WHERE strftime('%Y-%m', date) = ? GROUP BY product_type",
     [month]
   );
   let estimatedCost = 0;

@@ -1,4 +1,5 @@
 const Settings = require('../models/settingsModel');
+const db = require('../config/db');
 
 exports.getSettings = async (req, res) => {
     try {
@@ -38,9 +39,12 @@ exports.saveLimits = async (req, res) => {
             return res.status(400).json({ success: false, message: "Limits must be strictly greater than zero." });
         }
 
-        await Settings.update('TYRE_LIMIT', tyreLimit.toString());
-        await Settings.update('OIL_LIMIT', oilLimit.toString());
-        await Settings.update('CARBON_LIMIT', carbonLimit.toString());
+        // All values are saved together or none is (no half-saved settings).
+        await db.withTransaction(async () => {
+            await Settings.update('TYRE_LIMIT', tyreLimit.toString());
+            await Settings.update('OIL_LIMIT', oilLimit.toString());
+            await Settings.update('CARBON_LIMIT', carbonLimit.toString());
+        });
 
         res.json({ success: true, message: "Stock limits saved successfully!" });
     } catch (err) {
@@ -79,13 +83,15 @@ exports.savePrices = async (req, res) => {
             }
         }
 
-        await Settings.update('OIL_PRICE', oilPrice.toString());
-        await Settings.update('CARBON_PRICE', carbonPrice.toString());
-        await Settings.update('STEEL_PRICE', steelPrice.toString());
-        
-        if (energyValue !== null) {
-            await Settings.update('ENERGY_VALUE', energyValue.toString());
-        }
+        await db.withTransaction(async () => {
+            await Settings.update('OIL_PRICE', oilPrice.toString());
+            await Settings.update('CARBON_PRICE', carbonPrice.toString());
+            await Settings.update('STEEL_PRICE', steelPrice.toString());
+
+            if (energyValue !== null) {
+                await Settings.update('ENERGY_VALUE', energyValue.toString());
+            }
+        });
 
         res.json({ success: true, message: "Material prices saved successfully!" });
     } catch (err) {
@@ -100,9 +106,11 @@ exports.bulkSave = async (req, res) => {
         if (!Array.isArray(settings)) {
             return res.status(400).json({ success: false, message: "Invalid settings format" });
         }
-        for (const s of settings) {
-            await Settings.update(s.setting_key, s.setting_value.toString());
-        }
+        await db.withTransaction(async () => {
+            for (const s of settings) {
+                await Settings.update(s.setting_key, s.setting_value.toString());
+            }
+        });
         res.json({ success: true, message: "Settings saved successfully!" });
     } catch (err) {
         console.error(err);

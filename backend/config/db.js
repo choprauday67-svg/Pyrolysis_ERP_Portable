@@ -14,11 +14,21 @@
  *  • db.closePool()           → closes active connections
  *  • db.getRawDb()            → raw database instance (for SQLite migrations)
  *  • db.isPostgresDriver()    → boolean indicating active driver
+ *  • db.withTransaction(fn)   → runs fn(tx) in one transaction; commits when fn
+ *                               resolves, rolls back when it throws. Any db.execute
+ *                               made while fn runs (also inside models/services) joins
+ *                               the transaction. tx.lock(name) serialises work on a
+ *                               named resource until the transaction ends.
+ *
+ * Value types (PostgreSQL, Phase 2 / C3): NUMERIC and BIGINT come back as JS
+ * numbers and DATE as 'YYYY-MM-DD' text — the same shapes SQLite returns.
+ * Without this, pg returned money as strings and `a + b` concatenated them.
  */
 
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
+const { AsyncLocalStorage } = require('async_hooks');
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 require('dotenv').config();
@@ -31,11 +41,31 @@ const INSERT_RE = /^\s*INSERT\b/i;
 
 let _db = null;      // SQLite Database instance
 let _pgPool = null;  // PostgreSQL Pool instance
-let _pgInitPromise = null;
+
+// Tables without an `id` column: INSERTs into them must not get `RETURNING id`
+// (inside a transaction a failed statement aborts the whole transaction, so the
+// old retry-on-error fallback cannot be used there).
+const TABLES_WITHOUT_ID = new Set(['settings', 'live_rates']);
+const INSERT_TABLE_RE = /^\s*INSERT\s+INTO\s+"?([A-Za-z_][A-Za-z0-9_]*)"?/i;
+
+// Holds the active transaction (if any) for the current async call chain.
+const txContext = new AsyncLocalStorage();
 
 if (isPostgres) {
   // ── PostgreSQL Driver Initialization (Neon / Cloud PostgreSQL) ──────────────
-  const { Pool } = require('pg');
+  const { Pool, types } = require('pg');
+
+  // C3: return numbers, not strings. NUMERIC → float (what SQLite REAL gives today;
+  // exact decimal arithmetic is planned for the PostgreSQL-only rewrite).
+  types.setTypeParser(1700, (v) => parseFloat(v));                 // NUMERIC
+  types.setTypeParser(20, (v) => {                                 // BIGINT (e.g. COUNT(*))
+    const n = Number(v);
+    return Number.isSafeInteger(n) ? n : v;
+  });
+  // DATE → 'YYYY-MM-DD'. The default turned it into a JS Date at local midnight,
+  // which shifts the day when the server's time zone is not UTC and broke
+  // String(row.date).slice(0, 10) and <input type="date"> values.
+  types.setTypeParser(1082, (v) => v);
   const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
   const isLocalhost = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
 
@@ -53,8 +83,8 @@ if (isPostgres) {
 
   console.log('✅ PostgreSQL driver initialized for Pyrolysis ERP');
 
-  // Initialize compatibility functions in PostgreSQL
-  _pgInitPromise = initPgCompatibility(_pgPool);
+  // The strftime() compatibility functions are no longer (re)created on every
+  // cold start: they live in schema.pg.sql and migrations/002_pg_compat_functions.sql.
 
 } else {
   // ── SQLite Driver Initialization (Local Development) ─────────────────────────
@@ -216,42 +246,6 @@ function initSqliteSchema(rawDb) {
   }
 }
 
-/**
- * Ensures PostgreSQL compatibility functions (e.g. strftime) exist.
- */
-async function initPgCompatibility(pool) {
-  try {
-    await pool.query(`
-      CREATE OR REPLACE FUNCTION strftime(fmt text, ts timestamptz)
-      RETURNS text AS $$
-      BEGIN
-          IF fmt = '%Y-%m' THEN RETURN to_char(ts, 'YYYY-MM');
-          ELSIF fmt = '%Y-%m-%d' THEN RETURN to_char(ts, 'YYYY-MM-DD');
-          ELSIF fmt = '%Y' THEN RETURN to_char(ts, 'YYYY');
-          ELSIF fmt = '%m' THEN RETURN to_char(ts, 'MM');
-          ELSIF fmt = '%d' THEN RETURN to_char(ts, 'DD');
-          ELSE RETURN to_char(ts, 'YYYY-MM-DD HH24:MI:SS');
-          END IF;
-      END;
-      $$ LANGUAGE plpgsql IMMUTABLE;
-
-      CREATE OR REPLACE FUNCTION strftime(fmt text, d date)
-      RETURNS text AS $$
-      BEGIN
-          IF fmt = '%Y-%m' THEN RETURN to_char(d, 'YYYY-MM');
-          ELSIF fmt = '%Y-%m-%d' THEN RETURN to_char(d, 'YYYY-MM-DD');
-          ELSIF fmt = '%Y' THEN RETURN to_char(d, 'YYYY');
-          ELSIF fmt = '%m' THEN RETURN to_char(d, 'MM');
-          ELSIF fmt = '%d' THEN RETURN to_char(d, 'DD');
-          ELSE RETURN to_char(d, 'YYYY-MM-DD');
-          END IF;
-      END;
-      $$ LANGUAGE plpgsql IMMUTABLE;
-    `);
-  } catch (err) {
-    console.warn('⚠️ PG compatibility initialization note:', err.message);
-  }
-}
 
 /**
  * Converts standard ? positional placeholders into PostgreSQL $1, $2, ... format.
@@ -270,25 +264,33 @@ function convertSqlPlaceholders(sql) {
  *   DELETE  → [{ insertId: null, affectedRows }]
  */
 async function execute(sql, params = []) {
-  if (isPostgres) {
-    if (_pgInitPromise) {
-      await _pgInitPromise;
-      _pgInitPromise = null;
-    }
+  const tx = txContext.getStore();
+  if (tx) return tx.execute(sql, params);
 
+  if (isPostgres) return runPg(_pgPool, sql, params, false);
+
+  // Wait for any open SQLite transaction from another request to finish, so its
+  // statements and ours do not mix on the single connection.
+  while (_sqliteTxActive) await _sqliteTxActive;
+  return runSqlite(sql, params);
+}
+
+async function runPg(queryable, sql, params, inTransaction) {
     let pgSql = convertSqlPlaceholders(sql.trim());
     const isInsert = INSERT_RE.test(pgSql);
     const isSelect = SELECT_RE.test(pgSql);
 
     // If INSERT and doesn't already have RETURNING, automatically append RETURNING id
     let appendedReturning = false;
-    if (isInsert && !/\bRETURNING\b/i.test(pgSql)) {
+    const insertTable = isInsert ? (pgSql.match(INSERT_TABLE_RE) || [])[1] : null;
+    if (isInsert && !/\bRETURNING\b/i.test(pgSql) &&
+        !(insertTable && TABLES_WITHOUT_ID.has(insertTable.toLowerCase()))) {
       pgSql += ' RETURNING id';
       appendedReturning = true;
     }
 
     try {
-      const res = await _pgPool.query(pgSql, params);
+      const res = await queryable.query(pgSql, params);
 
       if (isSelect) {
         return [res.rows];
@@ -311,9 +313,10 @@ async function execute(sql, params = []) {
       }];
     } catch (err) {
       // If table lacks an 'id' column on appended RETURNING, fallback without RETURNING id
-      if (appendedReturning && err.message && err.message.includes('column "id" does not exist')) {
+      // (not possible inside a transaction: the failed statement aborted it).
+      if (!inTransaction && appendedReturning && err.message && err.message.includes('column "id" does not exist')) {
         const fallbackSql = convertSqlPlaceholders(sql.trim());
-        const fallbackRes = await _pgPool.query(fallbackSql, params);
+        const fallbackRes = await queryable.query(fallbackSql, params);
         return [{
           insertId: null,
           affectedRows: fallbackRes.rowCount || 0,
@@ -321,9 +324,10 @@ async function execute(sql, params = []) {
       }
       throw err;
     }
-  }
+}
 
-  // ── SQLite Execution (Synchronous wrapped in Promise) ────────────────────────
+// ── SQLite Execution (Synchronous wrapped in Promise) ──────────────────────────
+function runSqlite(sql, params) {
   try {
     const stmt = _db.prepare(sql);
 
@@ -350,6 +354,89 @@ async function execute(sql, params = []) {
   } catch (err) {
     return Promise.reject(err);
   }
+}
+
+// ── Transactions (Phase 2 / H7) ───────────────────────────────────────────────
+let _sqliteTxActive = null;            // promise of the SQLite transaction in progress
+let _sqliteTxQueue = Promise.resolve(); // serialises SQLite transactions
+
+/**
+ * Runs fn(tx) inside a single database transaction.
+ *  • Commits when fn resolves, rolls back when it throws (the error is rethrown).
+ *  • tx.execute / tx.query behave like db.execute; plain db.execute calls made
+ *    while fn runs are routed into the same transaction automatically.
+ *  • tx.lock(name) takes a transaction-scoped lock (PostgreSQL advisory lock) so
+ *    concurrent requests touching the same resource run one after another.
+ *    SQLite transactions are already fully serialised, so it is a no-op there.
+ *  • Nested calls join the outer transaction.
+ * Keep transactions short: on PostgreSQL each one holds a pooled connection.
+ */
+async function withTransaction(fn) {
+  const current = txContext.getStore();
+  if (current) return fn(current);
+
+  if (isPostgres) {
+    const client = await _pgPool.connect();
+    const tx = {
+      execute: (sql, params = []) => runPg(client, sql, params, true),
+      lock: async (name) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [String(name)]);
+      },
+      isPostgres: true,
+    };
+    tx.query = tx.execute;
+    let discardConnection = false;
+    try {
+      await client.query('BEGIN');
+      const result = await txContext.run(tx, () => fn(tx));
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (_) {
+        // The connection is broken or still mid-transaction: never reuse it.
+        discardConnection = true;
+      }
+      throw err;
+    } finally {
+      client.release(discardConnection);
+    }
+  }
+
+  // SQLite: one connection, so transactions run strictly one at a time.
+  let release;
+  const mine = new Promise((resolve) => { release = resolve; });
+  const previous = _sqliteTxQueue;
+  _sqliteTxQueue = previous.then(() => mine);
+  await previous;
+  while (_sqliteTxActive) await _sqliteTxActive;
+  _sqliteTxActive = mine;
+
+  const tx = {
+    execute: (sql, params = []) => runSqlite(sql, params),
+    lock: async () => {},
+    isPostgres: false,
+  };
+  tx.query = tx.execute;
+  try {
+    _db.exec('BEGIN IMMEDIATE');
+    const result = await txContext.run(tx, () => fn(tx));
+    _db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    if (_db.inTransaction) _db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    _sqliteTxActive = null;
+    release();
+  }
+}
+
+/** True for a unique-constraint violation on either engine. */
+function isUniqueViolation(err) {
+  return Boolean(err && (err.code === '23505' || err.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+    /UNIQUE constraint failed/i.test(err.message || '')));
 }
 
 // ── Health check ───────────────────────────────────────────────────────────────
@@ -391,4 +478,6 @@ module.exports = {
   closePool,
   getRawDb,
   isPostgresDriver,
+  withTransaction,
+  isUniqueViolation,
 };

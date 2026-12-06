@@ -2,6 +2,7 @@ const Invoice = require('../models/invoiceModel');
 const InvoiceItem = require('../models/invoiceItemModel');
 const Booking = require('../models/bookingModel');
 const { generateInvoicePdf } = require('../services/invoicePdfService');
+const db = require('../config/db');
 
 const createInvoiceNumber = async () => {
   const lastNumber = await Invoice.getLastInvoiceNumber();
@@ -19,7 +20,8 @@ const safeNumber = (value) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const round2 = (value) => Math.round((safeNumber(value) + Number.EPSILON) * 100) / 100;
+// Money is rounded and taxed in whole paise (utils/money.js), not with float maths.
+const { round2, toPaise, percentOfPaise, fromPaise, sumMoney } = require('../utils/money');
 
 const normalizeItem = (item) => {
   const quantity = safeNumber(item.quantity);
@@ -34,11 +36,11 @@ const normalizeItem = (item) => {
     if (igst > 0) {
       // keep provided IGST if explicitly set
     } else if (taxPercent > 0) {
-      cgst = round2((taxPercent / 200) * taxable);
-      sgst = round2((taxPercent / 200) * taxable);
+      cgst = fromPaise(percentOfPaise(toPaise(taxable), taxPercent / 2));
+      sgst = cgst;
     } else {
-      cgst = round2(0.09 * taxable);
-      sgst = round2(0.09 * taxable);
+      cgst = fromPaise(percentOfPaise(toPaise(taxable), 9));
+      sgst = cgst;
     }
   }
 
@@ -47,7 +49,7 @@ const normalizeItem = (item) => {
     sgst = 0;
   }
 
-  const total_amount = round2(taxable + cgst + sgst + igst);
+  const total_amount = sumMoney([taxable, cgst, sgst, igst]);
 
   return {
     quantity,
@@ -75,25 +77,15 @@ const validateInvoicePayload = (body) => {
 };
 
 const calculateTotals = (items) => {
-  const totals = items.reduce(
-    (acc, item) => {
-      const normalized = normalizeItem(item);
-      acc.taxable_amount += normalized.taxable_amount;
-      acc.cgst += normalized.cgst;
-      acc.sgst += normalized.sgst;
-      acc.igst += normalized.igst;
-      acc.total_amount += normalized.total_amount;
-      return acc;
-    },
-    { taxable_amount: 0, cgst: 0, sgst: 0, igst: 0, total_amount: 0 }
-  );
-
+  // Summed in whole paise, so the header equals the exact sum of its lines.
+  const normalized = items.map(normalizeItem);
+  const sum = (key) => sumMoney(normalized.map((n) => n[key]));
   return {
-    taxable_amount: round2(totals.taxable_amount),
-    cgst: round2(totals.cgst),
-    sgst: round2(totals.sgst),
-    igst: round2(totals.igst),
-    total_amount: round2(totals.total_amount)
+    taxable_amount: sum('taxable_amount'),
+    cgst: sum('cgst'),
+    sgst: sum('sgst'),
+    igst: sum('igst'),
+    total_amount: sum('total_amount')
   };
 };
 
@@ -142,40 +134,48 @@ exports.createInvoice = async (req, res) => {
       return res.status(400).json({ success: false, message: errors.join(', ') });
     }
 
-    const invoiceNumber = await createInvoiceNumber();
     const computed = calculateTotals(req.body.items);
 
-    const invoiceId = await Invoice.create({
-      invoice_number: invoiceNumber,
-      customer_id: req.body.customer_id,
-      customer_name: req.body.customer_name,
-      gst_number: req.body.gst_number,
-      address: req.body.address,
-      phone: req.body.phone,
-      invoice_date: req.body.invoice_date,
-      taxable_amount: computed.taxable_amount,
-      cgst: computed.cgst,
-      sgst: computed.sgst,
-      igst: computed.igst,
-      total_amount: computed.total_amount,
-      payment_status: req.body.payment_status
-    });
+    // Invoice and its items are written in one transaction: a failing item no
+    // longer leaves a half-written invoice behind. The lock gives concurrent
+    // requests distinct invoice numbers.
+    const { invoiceId, invoiceNumber } = await db.withTransaction(async (tx) => {
+      await tx.lock('invoice_number');
+      const invoiceNumber = await createInvoiceNumber();
 
-    await InvoiceItem.deleteByInvoiceId(invoiceId);
-    await Promise.all(req.body.items.map((item) => {
-      const normalized = normalizeItem(item);
-      return InvoiceItem.create({
-        invoice_id: invoiceId,
-        product_description: item.product_description,
-        quantity: normalized.quantity,
-        rate: normalized.rate,
-        taxable_amount: normalized.taxable_amount,
-        cgst: normalized.cgst,
-        sgst: normalized.sgst,
-        igst: normalized.igst,
-        total_amount: normalized.total_amount
+      const invoiceId = await Invoice.create({
+        invoice_number: invoiceNumber,
+        customer_id: req.body.customer_id,
+        customer_name: req.body.customer_name,
+        gst_number: req.body.gst_number,
+        address: req.body.address,
+        phone: req.body.phone,
+        invoice_date: req.body.invoice_date,
+        taxable_amount: computed.taxable_amount,
+        cgst: computed.cgst,
+        sgst: computed.sgst,
+        igst: computed.igst,
+        total_amount: computed.total_amount,
+        payment_status: req.body.payment_status
       });
-    }));
+
+      await InvoiceItem.deleteByInvoiceId(invoiceId);
+      for (const item of req.body.items) {
+        const normalized = normalizeItem(item);
+        await InvoiceItem.create({
+          invoice_id: invoiceId,
+          product_description: item.product_description,
+          quantity: normalized.quantity,
+          rate: normalized.rate,
+          taxable_amount: normalized.taxable_amount,
+          cgst: normalized.cgst,
+          sgst: normalized.sgst,
+          igst: normalized.igst,
+          total_amount: normalized.total_amount
+        });
+      }
+      return { invoiceId, invoiceNumber };
+    });
 
     const createdInvoice = await Invoice.getById(invoiceId);
     res.status(201).json({ success: true, invoice: createdInvoice, invoice_number: invoiceNumber });
@@ -198,36 +198,39 @@ exports.updateInvoice = async (req, res) => {
     }
 
     const computed = calculateTotals(req.body.items);
-    await Invoice.update(req.params.id, {
-      customer_id: req.body.customer_id,
-      customer_name: req.body.customer_name,
-      gst_number: req.body.gst_number,
-      address: req.body.address,
-      phone: req.body.phone,
-      invoice_date: req.body.invoice_date,
-      taxable_amount: computed.taxable_amount,
-      cgst: computed.cgst,
-      sgst: computed.sgst,
-      igst: computed.igst,
-      total_amount: computed.total_amount,
-      payment_status: req.body.payment_status
-    });
-
-    await InvoiceItem.deleteByInvoiceId(req.params.id);
-    await Promise.all(req.body.items.map((item) => {
-      const normalized = normalizeItem(item);
-      return InvoiceItem.create({
-        invoice_id: req.params.id,
-        product_description: item.product_description,
-        quantity: normalized.quantity,
-        rate: normalized.rate,
-        taxable_amount: normalized.taxable_amount,
-        cgst: normalized.cgst,
-        sgst: normalized.sgst,
-        igst: normalized.igst,
-        total_amount: normalized.total_amount
+    // Header and items are replaced together or not at all.
+    await db.withTransaction(async () => {
+      await Invoice.update(req.params.id, {
+        customer_id: req.body.customer_id,
+        customer_name: req.body.customer_name,
+        gst_number: req.body.gst_number,
+        address: req.body.address,
+        phone: req.body.phone,
+        invoice_date: req.body.invoice_date,
+        taxable_amount: computed.taxable_amount,
+        cgst: computed.cgst,
+        sgst: computed.sgst,
+        igst: computed.igst,
+        total_amount: computed.total_amount,
+        payment_status: req.body.payment_status
       });
-    }));
+
+      await InvoiceItem.deleteByInvoiceId(req.params.id);
+      for (const item of req.body.items) {
+        const normalized = normalizeItem(item);
+        await InvoiceItem.create({
+          invoice_id: req.params.id,
+          product_description: item.product_description,
+          quantity: normalized.quantity,
+          rate: normalized.rate,
+          taxable_amount: normalized.taxable_amount,
+          cgst: normalized.cgst,
+          sgst: normalized.sgst,
+          igst: normalized.igst,
+          total_amount: normalized.total_amount
+        });
+      }
+    });
 
     res.json({ success: true, message: 'Invoice updated' });
   } catch (err) {
@@ -243,8 +246,10 @@ exports.deleteInvoice = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    await InvoiceItem.deleteByInvoiceId(req.params.id);
-    await Invoice.delete(req.params.id);
+    await db.withTransaction(async () => {
+      await InvoiceItem.deleteByInvoiceId(req.params.id);
+      await Invoice.delete(req.params.id);
+    });
     res.json({ success: true, message: 'Invoice deleted' });
   } catch (err) {
     console.error('Invoice delete error:', err);
