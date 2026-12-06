@@ -10,6 +10,15 @@
 const path = require('path');
 const pdfmake = require('pdfmake');
 const Settings = require('../models/settingsModel');
+const { parsePlaceOfSupply } = require('../utils/gst');
+
+// Buyer state for the PDF: explicit fields, else the stored place of supply
+// ("Uttar Pradesh (09)"), else the company's own state.
+const buyerStateLabel = (inv) => {
+  if (inv.state || inv.state_code) return `${inv.state || 'Madhya Pradesh'} (${inv.state_code || '23'})`;
+  const pos = parsePlaceOfSupply(inv.place_of_supply);
+  return pos ? `${pos.state} (${pos.state_code})` : 'Madhya Pradesh (23)';
+};
 
 // ─── Embedded Virtual Font Configuration (Serverless & Local Compatible) ─────
 const vfsFonts = require('pdfmake/build/vfs_fonts');
@@ -503,7 +512,7 @@ const generateInvoicePdf = async (invoiceData, items) => {
                         margin: [0, 1, 0, 0],
                         text: [
                           { text: 'State: ', color: '#64748b', fontSize: 7 },
-                          { text: `${invoiceData.state || 'Madhya Pradesh'} (${invoiceData.state_code || '23'})`, fontSize: 7, color: '#334155' },
+                          { text: buyerStateLabel(invoiceData), fontSize: 7, color: '#334155' },
                           { text: '   Phone: ', color: '#64748b', fontSize: 7 },
                           { text: invoiceData.phone || '-', fontSize: 7, color: '#334155' }
                         ]

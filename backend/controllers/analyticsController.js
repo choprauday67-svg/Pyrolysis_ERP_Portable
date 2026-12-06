@@ -61,10 +61,16 @@ exports.getProfitAnalytics = async (req, res) => {
       success: true,
       metrics: {
         // ── Primary KPIs — must match Dashboard exactly ──────────────────
-        total_revenue:  Number(snapshot.revenue.toFixed(2)),
-        total_expenses: Number(snapshot.totalExpenses.toFixed(2)),
-        total_profit:   Number(snapshot.netProfit.toFixed(2)),
+        // total_revenue = net sales excl. GST of issued invoices (Phase 3 / H3).
+        total_revenue:  snapshot.revenue,
+        total_expenses: snapshot.totalExpenses,
+        total_profit:   snapshot.netProfit,
         total_margin:   snapshot.marginPct,
+        gst_output:     snapshot.gstOutput,
+        gross_billed:   snapshot.grossBilled,
+        collected:      snapshot.collected,
+        receivables:    snapshot.receivables,
+        revenue_basis:  snapshot.revenueBasis,
 
         // ── Commodity-level breakdown (from sales dispatch records) ──────
         // These are labelled separately so the UI can display both:

@@ -63,7 +63,10 @@ const apiRequest = async (path, options = {}) => {
     if (response.status === 401 && token && !isAuthCall) {
       handleSessionExpired();
     }
-    throw new Error(payload.message || `HTTP ${response.status}`);
+    const error = new Error(payload.message || `HTTP ${response.status}`);
+    error.status = response.status; // 409 = the record changed or the action isn't allowed in its current state
+    error.payload = payload;
+    throw error;
   }
   return payload;
 };

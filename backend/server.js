@@ -367,6 +367,10 @@ function ensureSchema() {
         if (bookingColsAfter.length && !bookingColsAfter.some(c => c.name === 'shipped_at')) {
             rawDb.prepare("ALTER TABLE bookings ADD COLUMN shipped_at DATETIME").run();
         }
+
+        // Phase 3 columns/tables (billing details, refunds, invoice numbering,
+        // order history). Must run after the rebuild above.
+        require('./config/sqliteSchema').ensureSqliteBusinessSchema(rawDb);
         // Ensure invoices table has booking_id and order_ref
         const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();
         if (!invCols.some(c => c.name === 'booking_id')) {

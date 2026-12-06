@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS invoices (
     payment_status TEXT          NOT NULL DEFAULT 'Pending',
     booking_id     INTEGER,
     order_ref      TEXT,
+    place_of_supply TEXT,
+    cancelled_at   TIMESTAMPTZ,
+    cancel_reason  TEXT,
     created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
@@ -135,15 +138,23 @@ CREATE TABLE IF NOT EXISTS invoice_items (
     cgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
     sgst                NUMERIC(14,2) NOT NULL DEFAULT 0,
     igst                NUMERIC(14,2) NOT NULL DEFAULT 0,
-    total_amount        NUMERIC(14,2) NOT NULL DEFAULT 0
+    total_amount        NUMERIC(14,2) NOT NULL DEFAULT 0,
+    hsn_code            TEXT,
+    unit                TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id);
+
+-- Invoice number counters, one per prefix (e.g. INV202612); never reused.
+CREATE TABLE IF NOT EXISTS invoice_sequences (
+    prefix     TEXT    PRIMARY KEY,
+    last_value INTEGER NOT NULL
+);
 
 -- ── 6. Customer Bookings (Procurement Orders Lifecycle) ──────────────────────
 CREATE TABLE IF NOT EXISTS bookings (
     id                  SERIAL PRIMARY KEY,
     order_ref           TEXT          UNIQUE,
-    user_id             INTEGER       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id             INTEGER       NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     product_type        TEXT          NOT NULL,
     quantity            NUMERIC(12,2) NOT NULL,
     unit_price          NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -167,6 +178,12 @@ CREATE TABLE IF NOT EXISTS bookings (
     notes               TEXT,
     stock_deducted      INTEGER       NOT NULL DEFAULT 0,
     shipped_at          TIMESTAMPTZ,
+    billing_name        TEXT,
+    billing_gstin       TEXT,
+    billing_address     TEXT,
+    billing_state       TEXT,
+    billing_state_code  TEXT,
+    refund_due          INTEGER       NOT NULL DEFAULT 0,
     created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
@@ -175,6 +192,21 @@ CREATE INDEX IF NOT EXISTS idx_bookings_status         ON bookings(status);
 CREATE INDEX IF NOT EXISTS idx_bookings_payment_status ON bookings(payment_status);
 CREATE INDEX IF NOT EXISTS idx_bookings_order_ref      ON bookings(order_ref);
 CREATE INDEX IF NOT EXISTS idx_bookings_invoice_id     ON bookings(invoice_id);
+
+-- Order status / payment history
+CREATE TABLE IF NOT EXISTS booking_events (
+    id                  BIGSERIAL   PRIMARY KEY,
+    booking_id          INTEGER     NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    action              TEXT        NOT NULL,
+    from_status         TEXT,
+    to_status           TEXT,
+    from_payment_status TEXT,
+    to_payment_status   TEXT,
+    actor_id            INTEGER     REFERENCES users(id) ON DELETE SET NULL,
+    note                TEXT,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_booking_events_booking ON booking_events(booking_id, created_at);
 
 -- ── 7. Inventory (Tyre Intake / Raw Materials) ──────────────────────────────
 CREATE TABLE IF NOT EXISTS inventory (
@@ -217,9 +249,11 @@ CREATE TABLE IF NOT EXISTS sales (
     price_per_unit NUMERIC(12,2) NOT NULL,
     buyer          TEXT          NOT NULL,
     date           DATE          NOT NULL,
+    booking_id     INTEGER       REFERENCES bookings(id) ON DELETE SET NULL,
     created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_sales_booking ON sales(booking_id);
 CREATE INDEX IF NOT EXISTS idx_sales_date  ON sales(date);
 CREATE INDEX IF NOT EXISTS idx_sales_buyer ON sales(buyer);
 

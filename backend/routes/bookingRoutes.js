@@ -13,6 +13,8 @@ router.get('/my', protect, authorize('Buyer'), bookingController.getCustomerBook
 // ── Parameterized Action Routes ──────────────────────────────────────────────
 router.post('/:id/payment', protect, authorize('Buyer'), bookingController.submitPayment);
 router.post('/:id/verify-payment', protect, authorize('Accountant'), bookingController.verifyPayment);
+router.post('/:id/reject-payment', protect, authorize('Accountant'), bookingController.rejectPayment);
+router.get('/:id/events', protect, authorize('Accountant'), bookingController.getBookingEvents);
 router.post('/:id/accept', protect, authorize('Accountant'), bookingController.acceptBooking);
 router.post('/:id/reject', protect, authorize('Accountant'), bookingController.rejectBooking);
 router.patch('/:id/status', protect, authorize('Accountant'), bookingController.updateBookingStatus);

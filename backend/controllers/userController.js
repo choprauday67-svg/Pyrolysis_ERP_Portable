@@ -1,6 +1,7 @@
 'use strict';
 
 const bcrypt = require('bcryptjs');
+const db = require('../config/db');
 const User = require('../models/userModel');
 const { normalizeRole } = require('../middleware/auth');
 const { checkNewPassword, cleanText, isValidEmail, LIMITS } = require('../utils/validation');
@@ -225,9 +226,30 @@ exports.deleteUser = async (req, res) => {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
 
+        // Phase 3 / H6: deleting a user used to delete their orders too
+        // (ON DELETE CASCADE) and blank out who verified payments. Users with
+        // business history are deactivated instead.
+        const [[orders]] = await db.execute('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?', [targetId]);
+        const [[verified]] = await db.execute('SELECT COUNT(*) AS n FROM bookings WHERE payment_verified_by = ?', [targetId]);
+        if (Number(orders.n) > 0 || Number(verified.n) > 0) {
+            const parts = [];
+            if (Number(orders.n) > 0) parts.push(`${orders.n} order${Number(orders.n) === 1 ? '' : 's'}`);
+            if (Number(verified.n) > 0) parts.push(`${verified.n} verified payment${Number(verified.n) === 1 ? '' : 's'}`);
+            return res.status(409).json({
+                success: false,
+                message: `This user has ${parts.join(' and ')} on record, so they can't be deleted. Deactivate the account instead.`
+            });
+        }
+
         await User.delete(targetId);
         res.json({ success: true, message: 'User deleted successfully' });
     } catch (err) {
+        if (err && (err.code === '23503' || err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY')) {
+            return res.status(409).json({
+                success: false,
+                message: "This user has records that depend on the account, so it can't be deleted. Deactivate the account instead."
+            });
+        }
         console.error('Error deleting user:', err);
         res.status(500).json({ success: false, message: 'Server error while deleting user' });
     }

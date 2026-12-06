@@ -45,7 +45,7 @@ let _pgPool = null;  // PostgreSQL Pool instance
 // Tables without an `id` column: INSERTs into them must not get `RETURNING id`
 // (inside a transaction a failed statement aborts the whole transaction, so the
 // old retry-on-error fallback cannot be used there).
-const TABLES_WITHOUT_ID = new Set(['settings', 'live_rates']);
+const TABLES_WITHOUT_ID = new Set(['settings', 'live_rates', 'invoice_sequences']);
 const INSERT_TABLE_RE = /^\s*INSERT\s+INTO\s+"?([A-Za-z_][A-Za-z0-9_]*)"?/i;
 
 // Holds the active transaction (if any) for the current async call chain.

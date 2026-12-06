@@ -249,11 +249,11 @@ async function hijackDashboard(mainContent) {
             </div>
             <div class="erp-kpi-card">
                 <div class="erp-kpi-title">
-                    <span>Total Invoice Revenue</span>
+                    <span>Net Sales (excl. GST)</span>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D98C2B" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
                 </div>
                 <div id="kpi-revenue" class="erp-kpi-value" style="color: #fbbf24;">Loading...</div>
-                <div class="erp-kpi-sub">Cumulative billed revenue</div>
+                <div id="kpi-revenue-sub" class="erp-kpi-sub">Issued invoices, paid or not</div>
             </div>
             <div class="erp-kpi-card">
                 <div class="erp-kpi-title">
@@ -640,6 +640,11 @@ async function loadDashboardData() {
         if (ptEl) ptEl.textContent = `${batchesToday} Batches`;
         if (ayEl) ayEl.textContent = `${kpis?.allTime?.avgYield || 0}%`;
         if (revEl) revEl.textContent = `₹ ${Number(stats?.summary?.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const revSubEl = document.getElementById('kpi-revenue-sub');
+        if (revSubEl && stats?.summary?.grossBilled !== undefined) {
+            const inr = (v) => `₹ ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            revSubEl.textContent = `Gross billed (incl. GST) ${inr(stats.summary.grossBilled)} · Receivables ${inr(stats.summary.receivables)}`;
+        }
         if (profEl) profEl.textContent = `₹ ${Number(stats?.summary?.netProfit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
         // 3. Material Stock KPI Cards (4 Cards)
@@ -898,6 +903,10 @@ function renderAdminOrdersTable() {
             actionBtns.push(`<button class="btn small btn-complete-order" data-id="${escapeHtml(o.id)}" style="background: rgba(31,170,107,0.3); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.6); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Complete</button>`);
         }
 
+        if (o.payment_status === 'Pending Verification') {
+            actionBtns.push(`<button class="btn small btn-reject-pay" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" title="Payment not received: ask the buyer to pay again" style="background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.25); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✕ Payment</button>`);
+        }
+
         // 2. Details button (opens modal)
         actionBtns.push(`<button class="btn small btn-view-order-details" data-id="${escapeHtml(o.id)}" style="background: rgba(255,255,255,0.08); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.15); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Details</button>`);
 
@@ -907,7 +916,8 @@ function renderAdminOrdersTable() {
         }
 
         // 4. Reject button
-        if (o.status !== 'Completed' && o.status !== 'Cancelled' && o.status !== 'Rejected') {
+        // Orders can be rejected / cancelled only before they ship (Phase 3 / C5).
+        if (['Pending Payment', 'Pending Approval', 'Accepted', 'Processing'].includes(o.status)) {
             actionBtns.push(`<button class="btn small btn-reject-order" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" style="background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.25); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Reject</button>`);
         }
 
@@ -938,6 +948,7 @@ function renderAdminOrdersTable() {
                 </td>
                 <td>
                     ${statusBadge}
+                    ${Number(o.refund_due) ? `<div style="margin-top: 2px;"><span style="padding: 1px 5px; border-radius: 4px; font-size: 0.66rem; font-weight: 700; background: rgba(251,191,36,0.15); color: #fbbf24; border: 1px solid rgba(251,191,36,0.35);">Refund due</span></div>` : ''}
                     ${o.rejection_reason ? `<div style="font-size: 0.68rem; color: #fca5a5; margin-top: 1px;">Reason: ${escapeHtml(o.rejection_reason)}</div>` : ''}
                 </td>
                 <td style="text-align: right;">
@@ -959,6 +970,10 @@ function renderAdminOrdersTable() {
 
     tbody.querySelectorAll('.btn-verify-pay').forEach(btn => {
         btn.addEventListener('click', () => handleVerifyPayment(btn.dataset.id, btn.dataset.ref, btn.dataset.utr));
+    });
+
+    tbody.querySelectorAll('.btn-reject-pay').forEach(btn => {
+        btn.addEventListener('click', () => handleRejectPayment(btn.dataset.id, btn.dataset.ref));
     });
 
     tbody.querySelectorAll('.btn-accept-order').forEach(btn => {
@@ -1200,8 +1215,13 @@ function openAdminOrderModal(orderId) {
             footerBtns.push(`<button type="button" id="aom-complete-btn" class="btn" style="background: rgba(31,170,107,0.35); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.7); padding: 7px 16px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">✅ Mark Order as Completed</button>`);
         }
 
-        // Reject button
-        if (order.status !== 'Completed' && order.status !== 'Cancelled' && order.status !== 'Rejected') {
+        // Reject Payment button
+        if (order.payment_status === 'Pending Verification') {
+            footerBtns.push(`<button type="button" id="aom-reject-pay-btn" class="btn" style="background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); padding: 7px 14px; border-radius: 6px; font-size: 0.8rem; cursor: pointer;">✕ Payment Not Received</button>`);
+        }
+
+        // Reject button (only before shipping)
+        if (['Pending Payment', 'Pending Approval', 'Accepted', 'Processing'].includes(order.status)) {
             footerBtns.push(`<button type="button" id="aom-reject-btn" class="btn" style="background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); padding: 7px 14px; border-radius: 6px; font-size: 0.8rem; cursor: pointer;">✕ Reject Order</button>`);
         }
 
@@ -1213,6 +1233,9 @@ function openAdminOrderModal(orderId) {
 
         const aomVerifyBtn = document.getElementById('aom-verify-pay-btn');
         if (aomVerifyBtn) aomVerifyBtn.onclick = () => handleVerifyPayment(order.id, orderRef, order.payment_reference);
+
+        const aomRejectPayBtn = document.getElementById('aom-reject-pay-btn');
+        if (aomRejectPayBtn) aomRejectPayBtn.onclick = () => handleRejectPayment(order.id, orderRef);
 
         const aomAcceptBtn = document.getElementById('aom-accept-btn');
         if (aomAcceptBtn) aomAcceptBtn.onclick = () => handleAcceptOrder(order.id, orderRef);
@@ -1232,6 +1255,33 @@ function openAdminOrderModal(orderId) {
 
 // ── Shared Action Handlers ─────────────────────────────────────────────────────
 
+// A 409 means the order changed (someone else acted on it) or the action is not
+// allowed in its current state: show the server's message and refresh the view.
+async function reportOrderError(err, fallback, id) {
+    window.bizHelpers.createFlash(err.message || fallback, 'error');
+    if (err && err.status === 409) {
+        try {
+            await loadAdminOrders();
+            const modalWrap = document.getElementById('admin-order-modal-wrap');
+            if (id && modalWrap && modalWrap.style.display === 'flex') openAdminOrderModal(id);
+        } catch (_) { /* the flash already explains the problem */ }
+    }
+}
+
+async function handleRejectPayment(id, ref) {
+    const reason = prompt(`Payment for order ${ref} was not received?\n\nThe order goes back to "Pending Payment" so the buyer can pay again.\n\nNote for the buyer:`, 'Payment not received against this reference');
+    if (reason === null) return;
+    try {
+        await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject-payment`, { method: 'POST', body: { reason } });
+        window.bizHelpers.createFlash(`Payment for order ${ref} marked as not received`, 'success');
+        await loadAdminOrders();
+        const modalWrap = document.getElementById('admin-order-modal-wrap');
+        if (modalWrap && modalWrap.style.display === 'flex') openAdminOrderModal(id);
+    } catch (err) {
+        await reportOrderError(err, 'Failed to reject payment', id);
+    }
+}
+
 async function handleVerifyPayment(id, ref, utr) {
     if (!confirm(`Verify payment for Order ${ref}?\nPayment Reference / UTR: ${utr || 'Not specified'}\n\nClick OK to mark this payment as Paid.`)) return;
     try {
@@ -1244,7 +1294,7 @@ async function handleVerifyPayment(id, ref, utr) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to verify payment', 'error');
+        await reportOrderError(err, 'Failed to verify payment', id);
     }
 }
 
@@ -1260,7 +1310,7 @@ async function handleAcceptOrder(id, ref) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to accept order', 'error');
+        await reportOrderError(err, 'Failed to accept order', id);
     }
 }
 
@@ -1279,7 +1329,7 @@ async function handleShipOrder(id) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Status update failed', 'error');
+        await reportOrderError(err, 'Status update failed', id);
     }
 }
 
@@ -1298,7 +1348,7 @@ async function handleCompleteOrder(id) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Status update failed', 'error');
+        await reportOrderError(err, 'Status update failed', id);
     }
 }
 
@@ -1306,18 +1356,19 @@ async function handleRejectOrder(id, ref) {
     const reason = prompt(`Enter reason for rejecting order ${ref}:`, 'Material stock allocation unavailable');
     if (reason === null) return;
     try {
-        await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject`, {
+        const res = await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject`, {
             method: 'POST',
             body: { reason }
         });
         window.bizHelpers.createFlash(`Order ${ref} rejected`, 'success');
+        if (res && res.booking && Number(res.booking.refund_due)) window.bizHelpers.createFlash(`Order ${ref} was already paid: a refund is due to the buyer.`, 'warning');
         await loadAdminOrders();
         const modalWrap = document.getElementById('admin-order-modal-wrap');
         if (modalWrap && modalWrap.style.display === 'flex') {
             modalWrap.style.display = 'none';
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to reject order', 'error');
+        await reportOrderError(err, 'Failed to reject order', id);
     }
 }
 
@@ -1595,6 +1646,20 @@ async function renderBuyerPortal(container) {
                     <div style="margin-bottom: 16px;">
                         <label for="book-address" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Delivery / Dispatch Address</label>
                         <input type="text" id="book-address" placeholder="e.g. Industrial Area, Malanpur (or 'Plant Gate Pickup')" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem;">
+                    </div>
+
+                    <!-- Billing details for the GST invoice (Phase 3 / H5) -->
+                    <div style="margin-bottom: 16px; padding: 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: #cbd5e1; margin-bottom: 10px;">Billing details for the GST invoice</div>
+                        <label for="book-billing-name" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Legal / business name</label>
+                        <input type="text" id="book-billing-name" maxlength="120" placeholder="As registered for GST (leave blank to use your account name)" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; margin-bottom: 10px;">
+                        <label for="book-billing-gstin" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">GSTIN (optional)</label>
+                        <input type="text" id="book-billing-gstin" maxlength="15" placeholder="e.g. 23ABCDE1234F1Z5 — leave blank if unregistered" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; text-transform: uppercase; margin-bottom: 10px;">
+                        <label for="book-billing-address" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Billing address</label>
+                        <input type="text" id="book-billing-address" maxlength="500" placeholder="Leave blank to use the delivery address" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; margin-bottom: 10px;">
+                        <label for="book-billing-state" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">State (place of supply)</label>
+                        <select id="book-billing-state" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem;"><option value="35">Andaman and Nicobar Islands (35)</option><option value="37">Andhra Pradesh (37)</option><option value="12">Arunachal Pradesh (12)</option><option value="18">Assam (18)</option><option value="10">Bihar (10)</option><option value="04">Chandigarh (04)</option><option value="22">Chhattisgarh (22)</option><option value="26">Dadra and Nagar Haveli and Daman and Diu (26)</option><option value="07">Delhi (07)</option><option value="30">Goa (30)</option><option value="24">Gujarat (24)</option><option value="06">Haryana (06)</option><option value="02">Himachal Pradesh (02)</option><option value="01">Jammu and Kashmir (01)</option><option value="20">Jharkhand (20)</option><option value="29">Karnataka (29)</option><option value="32">Kerala (32)</option><option value="38">Ladakh (38)</option><option value="31">Lakshadweep (31)</option><option value="23" selected>Madhya Pradesh (23)</option><option value="27">Maharashtra (27)</option><option value="14">Manipur (14)</option><option value="17">Meghalaya (17)</option><option value="15">Mizoram (15)</option><option value="13">Nagaland (13)</option><option value="21">Odisha (21)</option><option value="34">Puducherry (34)</option><option value="03">Punjab (03)</option><option value="08">Rajasthan (08)</option><option value="11">Sikkim (11)</option><option value="33">Tamil Nadu (33)</option><option value="36">Telangana (36)</option><option value="16">Tripura (16)</option><option value="09">Uttar Pradesh (09)</option><option value="05">Uttarakhand (05)</option><option value="19">West Bengal (19)</option></select>
+                        <div id="book-gst-type" style="font-size: 0.72rem; color: #94a3b8; margin-top: 6px;">Same state as the plant: CGST 9% + SGST 9%.</div>
                     </div>
 
                     <!-- Live Breakdown Panel -->
@@ -1916,6 +1981,7 @@ async function renderBuyerPortal(container) {
                     <td>
                         <span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:0.74rem;font-weight:600;${statusBadgeStyle}">${escapeHtml(b.status || 'Pending')}</span>
                         ${b.rejection_reason ? `<div style="font-size:0.7rem;color:#fca5a5;margin-top:2px;">Reason: ${escapeHtml(b.rejection_reason)}</div>` : ''}
+                        ${Number(b.refund_due) ? `<div style="font-size:0.7rem;color:#fbbf24;margin-top:2px;">Your payment will be refunded.</div>` : ''}
                     </td>
                     <td style="color:#94a3b8;font-size:0.78rem;">${new Date(b.created_at || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                     <td style="text-align:right;">${invoiceHtml}</td>
@@ -2065,6 +2131,21 @@ async function renderBuyerPortal(container) {
         selectProduct(e.target.value);
     });
     document.getElementById('book-qty')?.addEventListener('input', updateBookingCalculations);
+
+    // GSTIN picks the state; the state decides CGST+SGST vs IGST (the server decides finally).
+    const syncBillingState = () => {
+        const gstinEl = document.getElementById('book-billing-gstin');
+        const stateEl = document.getElementById('book-billing-state');
+        const noteEl = document.getElementById('book-gst-type');
+        if (!stateEl) return;
+        const g = (gstinEl?.value || '').trim().toUpperCase();
+        if (/^\d{2}/.test(g) && stateEl.querySelector(`option[value="${g.slice(0, 2)}"]`)) stateEl.value = g.slice(0, 2);
+        if (noteEl) noteEl.textContent = stateEl.value === '23'
+            ? 'Same state as the plant: CGST 9% + SGST 9%.'
+            : 'Different state from the plant (Madhya Pradesh): IGST 18%. The total is the same.';
+    };
+    document.getElementById('book-billing-gstin')?.addEventListener('input', syncBillingState);
+    document.getElementById('book-billing-state')?.addEventListener('change', syncBillingState);
     document.getElementById('refresh-buyer-bookings')?.addEventListener('click', loadBookings);
 
     document.getElementById('buyer-booking-form')?.addEventListener('submit', async (e) => {
@@ -2072,9 +2153,19 @@ async function renderBuyerPortal(container) {
         const product_type = document.getElementById('book-product').value;
         const quantity = parseFloat(document.getElementById('book-qty').value);
         const delivery_address = document.getElementById('book-address')?.value.trim() || '';
+        const billing_name = document.getElementById('book-billing-name')?.value.trim() || '';
+        const billing_gstin = (document.getElementById('book-billing-gstin')?.value || '').trim().toUpperCase();
+        const billing_address = document.getElementById('book-billing-address')?.value.trim() || delivery_address;
+        const billing_state_code = document.getElementById('book-billing-state')?.value || '';
 
         if (!quantity || quantity <= 0) {
             return window.bizHelpers.createFlash('Please enter a valid quantity', 'error');
+        }
+        if (billing_gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(billing_gstin)) {
+            return window.bizHelpers.createFlash('GSTIN must be 15 characters, e.g. 23ABCDE1234F1Z5', 'error');
+        }
+        if (billing_gstin && billing_state_code && billing_gstin.slice(0, 2) !== billing_state_code) {
+            return window.bizHelpers.createFlash('The GSTIN belongs to a different state than the one selected', 'error');
         }
 
         const submitBtn = document.getElementById('book-submit-btn');
@@ -2084,7 +2175,7 @@ async function renderBuyerPortal(container) {
         try {
             const res = await window.bizHelpers.apiRequest('/api/bookings', {
                 method: 'POST',
-                body: { product_type, quantity, delivery_address }
+                body: { product_type, quantity, delivery_address, billing_name, billing_gstin, billing_address, billing_state_code }
             });
             const orderRef = res.order_ref || `#BK-${res.bookingId}`;
             window.bizHelpers.createFlash(`Order ${orderRef} placed successfully! Please submit payment details below.`, 'success');

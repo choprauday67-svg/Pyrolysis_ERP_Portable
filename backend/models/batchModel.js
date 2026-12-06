@@ -11,13 +11,18 @@ const Batch = {
         return rows[0];
     },
 
+    // Phase 3 / C4: outputs and end_time are now stored on create (they were
+    // silently dropped before). Validation lives in batchController.
     create: async (data) => {
-        const { batch_number, input_tyres, status, start_time, date } = data;
+        const { batch_number, input_tyres, status, start_time, end_time, date } = data;
         const dateStr = date ? (typeof date === 'string' ? date : date.toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
         const startTimeStr = start_time ? (typeof start_time === 'string' ? start_time : start_time.toISOString().slice(0, 19).replace('T', ' ')) : null;
+        const outputs = ['oil_output', 'carbon_output', 'steel_output', 'gas_output'].map((f) =>
+            data[f] === undefined ? null : data[f]);
         const [result] = await db.execute(
-            'INSERT INTO batches (batch_number, input_tyres, status, start_time, date) VALUES (?, ?, ?, ?, ?)',
-            [batch_number, input_tyres, status || 'Planned', startTimeStr, dateStr]
+            `INSERT INTO batches (batch_number, input_tyres, oil_output, carbon_output, steel_output, gas_output, status, start_time, end_time, date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [batch_number, input_tyres, ...outputs, status || 'Planned', startTimeStr, end_time || null, dateStr]
         );
         return result.insertId;
     },

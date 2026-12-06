@@ -71,7 +71,9 @@
               <option value="Pending">Pending</option>
               <option value="Paid">Paid</option>
               <option value="Overdue">Overdue</option>
+              <option value="Draft">Draft (not issued yet)</option>
             </select>
+            <small style="color:#94a3b8;">Issued invoices can't be edited or deleted later — only cancelled.</small>
           </div>
           <div>
             <label for="invoice-number">Invoice Number</label>
@@ -152,6 +154,8 @@
             <option value="Pending">Pending</option>
             <option value="Paid">Paid</option>
             <option value="Overdue">Overdue</option>
+            <option value="Draft">Draft</option>
+            <option value="Cancelled">Cancelled</option>
           </select>
         </div>
         <div style="overflow-x:auto;">
@@ -180,6 +184,8 @@
       let allInvoices = [];
       const userRole = window.bizHelpers.getUserRole();
       const isAdmin = userRole === 'Admin';
+      const COMPANY_STATE_CODE = '23'; // Madhya Pradesh; the server makes the final IGST decision
+      const ISSUED = ['Pending', 'Paid', 'Overdue'];
 
 
       // ── DOM refs ───────────────────────────────────────────────────────────
@@ -369,16 +375,34 @@
             <td>
               <div class="btn-row">
                 <button class="secondary small" data-pdf="${escapeHtml(inv.id)}" data-num="${escapeHtml(inv.invoice_number)}">📄 PDF</button>
-                ${isAdmin ? `<button class="danger small" data-delete="${escapeHtml(inv.id)}" data-num="${escapeHtml(inv.invoice_number)}">🗑</button>` : ''}
+                ${inv.payment_status === 'Draft' ? `<button class="small" data-issue="${escapeHtml(inv.id)}" data-num="${escapeHtml(inv.invoice_number)}" title="Give this draft its invoice number">Issue</button>` : ''}
+                ${ISSUED.includes(inv.payment_status) ? `<select class="small" data-status="${escapeHtml(inv.id)}" data-current="${escapeHtml(inv.payment_status)}" title="Payment status">
+                  ${ISSUED.map(s => `<option value="${s}" ${s === inv.payment_status ? 'selected' : ''}>${s}</option>`).join('')}
+                </select>` : ''}
+                ${ISSUED.includes(inv.payment_status) ? `<button class="danger small" data-cancel="${escapeHtml(inv.id)}" data-num="${escapeHtml(inv.invoice_number)}">Cancel</button>` : ''}
+                ${inv.payment_status === 'Cancelled' && inv.cancel_reason ? `<small title="${escapeHtml(inv.cancel_reason)}" style="color:#94a3b8;">Reason: ${escapeHtml(String(inv.cancel_reason).slice(0, 40))}</small>` : ''}
+                ${isAdmin && inv.payment_status === 'Draft' && !inv.booking_id ? `<button class="danger small" data-delete="${escapeHtml(inv.id)}" data-num="${escapeHtml(inv.invoice_number)}">🗑</button>` : ''}
               </div>
             </td>
           </tr>
         `).join('');
 
 
-        // Bind delete buttons
+        // Bind delete buttons (drafts only)
         invoiceHistory.querySelectorAll('[data-delete]').forEach(btn => {
           btn.addEventListener('click', () => deleteInvoice(btn.dataset.delete, btn.dataset.num));
+        });
+        invoiceHistory.querySelectorAll('[data-issue]').forEach(btn => {
+          btn.addEventListener('click', () => setInvoiceStatus(btn.dataset.issue, 'Pending', `Issue draft ${btn.dataset.num}? It gets the next invoice number and can no longer be edited or deleted.`));
+        });
+        invoiceHistory.querySelectorAll('[data-status]').forEach(sel => {
+          sel.addEventListener('change', () => {
+            if (sel.value === sel.dataset.current) return;
+            setInvoiceStatus(sel.dataset.status, sel.value).finally(() => { sel.value = sel.dataset.current; });
+          });
+        });
+        invoiceHistory.querySelectorAll('[data-cancel]').forEach(btn => {
+          btn.addEventListener('click', () => cancelInvoice(btn.dataset.cancel, btn.dataset.num));
         });
 
         // Bind PDF download buttons
@@ -412,8 +436,33 @@
         }
       };
 
+      const setInvoiceStatus = async (id, status, confirmText) => {
+        if (confirmText && !confirm(confirmText)) return;
+        try {
+          const result = await window.bizHelpers.apiRequest(`/api/invoices/${id}/status`, { method: 'PATCH', body: { payment_status: status } });
+          window.bizHelpers.createFlash(result.message || 'Invoice updated');
+          loadInvoices();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message, 'error');
+          loadInvoices();
+        }
+      };
+
+      const cancelInvoice = async (id, num) => {
+        const reason = prompt(`Cancel invoice ${num}?\n\nThe invoice keeps its number and stays on record as Cancelled. This cannot be undone.\n\nReason for cancelling:`);
+        if (reason === null) return;
+        if (!reason.trim()) return window.bizHelpers.createFlash('A reason is required to cancel an invoice', 'error');
+        try {
+          const result = await window.bizHelpers.apiRequest(`/api/invoices/${id}/cancel`, { method: 'POST', body: { reason: reason.trim() } });
+          window.bizHelpers.createFlash(result.message || `Invoice ${num} cancelled`);
+          loadInvoices();
+        } catch (err) {
+          window.bizHelpers.createFlash(err.message, 'error');
+        }
+      };
+
       const deleteInvoice = async (id, num) => {
-        if (!confirm(`Delete invoice ${num}? This cannot be undone.`)) return;
+        if (!confirm(`Delete draft ${num}? This cannot be undone.`)) return;
         try {
           await window.bizHelpers.apiRequest(`/api/invoices/${id}`, { method: 'DELETE' });
           window.bizHelpers.createFlash(`Invoice ${num} deleted.`);
@@ -451,17 +500,22 @@
             phone:          customerPhone.value.trim(),
             invoice_date:   invoiceDate.value,
             payment_status: paymentStatus.value,
+            supply_type:    gstMode,
+            // The server recalculates tax from tax_percent; the amounts are only a preview.
             items: itemsState.map(i => ({
               product_description: i.product_description,
               quantity:      i.quantity,
               rate:          i.rate,
+              tax_percent:   Number(i.tax_percent) || 0,
               taxable_amount:i.taxable_amount,
               cgst:  i.cgst, sgst: i.sgst, igst: i.igst,
               total_amount:  i.total
             }))
           };
           const result = await window.bizHelpers.apiRequest('/api/invoices', { method: 'POST', body: payload });
-          window.bizHelpers.createFlash(`Invoice ${result.invoice_number} created successfully ✅`);
+          window.bizHelpers.createFlash(paymentStatus.value === 'Draft'
+            ? 'Draft saved. Issue it from the list when it is final.'
+            : `Invoice ${result.invoice_number} created successfully ✅`);
           itemsState.length = 0;
           renderItems();
           customerName.value = ''; customerGst.value = ''; customerAddress.value = ''; customerPhone.value = '';
@@ -478,6 +532,16 @@
       document.getElementById('add-item-button').addEventListener('click', addItem);
       document.getElementById('add-item-button-2').addEventListener('click', addItem);
       saveBtn.addEventListener('click', saveInvoice);
+
+      // Inter-state (IGST) follows the buyer's GSTIN state, as on the server.
+      const syncSupplyFromGstin = () => {
+        const g = customerGst.value.trim().toUpperCase();
+        if (!/^\d{2}[A-Z0-9]{13}$/.test(g)) return;
+        const wantInter = g.slice(0, 2) !== COMPANY_STATE_CODE;
+        if (wantInter !== (gstMode === 'inter')) document.getElementById(wantInter ? 'gst-inter' : 'gst-intra').click();
+      };
+      customerGst.addEventListener('change', syncSupplyFromGstin);
+      selectedCustomer.addEventListener('change', syncSupplyFromGstin);
 
       // Init
       addItem();

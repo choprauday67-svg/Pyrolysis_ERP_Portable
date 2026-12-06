@@ -11,9 +11,10 @@ const Sales = {
     },
     create: async (data) => {
         const { product_type, quantity, price_per_unit, buyer, date } = data;
+        // booking_id links an order shipment to its stock movement (Phase 3 / C5).
         const [result] = await db.execute(
-            'INSERT INTO sales (product_type, quantity, price_per_unit, buyer, date) VALUES (?, ?, ?, ?, ?)',
-            [product_type, quantity, price_per_unit, buyer, date]
+            'INSERT INTO sales (product_type, quantity, price_per_unit, buyer, date, booking_id) VALUES (?, ?, ?, ?, ?, ?)',
+            [product_type, quantity, price_per_unit, buyer, date, data.booking_id || null]
         );
         return result.insertId;
     },

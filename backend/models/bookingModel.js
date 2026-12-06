@@ -20,15 +20,21 @@ const Booking = {
             payment_amount = 0,
             status = 'Pending Payment',
             delivery_address = null,
-            notes = null
+            notes = null,
+            billing_name = null,
+            billing_gstin = null,
+            billing_address = null,
+            billing_state = null,
+            billing_state_code = null
         } = data;
 
         const [result] = await db.execute(
             `INSERT INTO bookings (
                 user_id, product_type, quantity, unit_price, taxable_amount, tax_amount, grand_total,
                 payment_status, payment_method, payment_reference, payment_amount,
-                status, delivery_address, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                status, delivery_address, notes,
+                billing_name, billing_gstin, billing_address, billing_state, billing_state_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 user_id,
                 product_type,
@@ -43,7 +49,12 @@ const Booking = {
                 payment_amount || grand_total,
                 status,
                 delivery_address,
-                notes
+                notes,
+                billing_name,
+                billing_gstin,
+                billing_address,
+                billing_state,
+                billing_state_code
             ]
         );
 
@@ -140,6 +151,7 @@ const Booking = {
         return result.affectedRows;
     },
 
+    // Only links while the order is paid, awaiting acceptance and not yet invoiced.
     linkInvoice: async (id, { invoice_id, invoice_number }) => {
         const [result] = await db.execute(`
             UPDATE bookings 
@@ -147,9 +159,60 @@ const Booking = {
                 invoice_number = ?,
                 status = 'Accepted',
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND invoice_id IS NULL
+            WHERE id = ? AND invoice_id IS NULL AND payment_status = 'Paid'
+              AND status IN ('Pending Approval', 'Pending Payment')
         `, [invoice_id, invoice_number, id]);
         return result.affectedRows;
+    },
+
+    /**
+     * Compare-and-set status change (Phase 3 / C5). Applies `set` only while the
+     * order still has the status and payment status the caller checked, so two
+     * people acting on the same order cannot both succeed. Returns affectedRows
+     * (0 = the order changed in the meantime). A value of Booking.NOW writes
+     * CURRENT_TIMESTAMP.
+     */
+    transition: async (id, expected, set) => {
+        const allowed = ['status', 'payment_status', 'payment_method', 'payment_reference', 'payment_amount',
+            'payment_date', 'payment_verified_at', 'payment_verified_by', 'rejection_reason', 'refund_due'];
+        const parts = [];
+        const values = [];
+        for (const [col, val] of Object.entries(set)) {
+            if (!allowed.includes(col)) throw new Error(`transition: column ${col} not allowed`);
+            if (val === Booking.NOW) {
+                parts.push(`${col} = CURRENT_TIMESTAMP`);
+            } else {
+                parts.push(`${col} = ?`);
+                values.push(val);
+            }
+        }
+        values.push(id, expected.status, expected.payment_status);
+        const [result] = await db.execute(
+            `UPDATE bookings SET ${parts.join(', ')}, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = ? AND payment_status = ?`,
+            values
+        );
+        return result.affectedRows;
+    },
+
+    logEvent: async ({ booking_id, action, from_status, to_status, from_payment_status, to_payment_status, actor_id, note }) => {
+        await db.execute(
+            `INSERT INTO booking_events
+                (booking_id, action, from_status, to_status, from_payment_status, to_payment_status, actor_id, note)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [booking_id, action, from_status || null, to_status || null, from_payment_status || null,
+                to_payment_status || null, actor_id || null, note || null]
+        );
+    },
+
+    getEvents: async (bookingId) => {
+        const [rows] = await db.execute(
+            `SELECT e.*, u.name AS actor_name FROM booking_events e
+             LEFT JOIN users u ON u.id = e.actor_id
+             WHERE e.booking_id = ? ORDER BY e.created_at ASC, e.id ASC`,
+            [bookingId]
+        );
+        return rows;
     },
 
     updateStatus: async (id, status, rejection_reason = null) => {
@@ -172,6 +235,7 @@ const Booking = {
                 rejection_reason = COALESCE(?, rejection_reason),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ? AND COALESCE(stock_deducted, 0) = 0
+              AND status IN ('Accepted', 'Processing') AND payment_status = 'Paid' AND invoice_id IS NOT NULL
         `, [reason || null, id]);
         return result.affectedRows;
     },
@@ -181,6 +245,8 @@ const Booking = {
         return rows[0];
     }
 };
+
+Booking.NOW = Symbol('CURRENT_TIMESTAMP');
 
 module.exports = Booking;
 

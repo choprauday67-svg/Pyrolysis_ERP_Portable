@@ -5,8 +5,9 @@ const Expense = require('../models/expenseModel');
 const Invoice = require('../models/invoiceModel');
 const Sales = require('../models/salesModel');
 const Batch = require('../models/batchModel');
+const Settings = require('../models/settingsModel');
 const financialService = require('../services/financialService');
-const { todayLocal, currentMonthLocal, addDays, isValidDate } = require('../utils/dateRange');
+const { todayLocal, currentMonthLocal, addDays, isValidDate, isValidMonth } = require('../utils/dateRange');
 
 const formatCurrency = (value) => `₹ ${Number(value || 0).toFixed(2)}`;
 
@@ -40,13 +41,13 @@ const { PRODUCTION_COST_PER_UNIT: costByProduct, DEFAULT_UNIT_COST } = financial
 exports.getMonthlyProfitReport = async (req, res) => {
   try {
     const month = req.query.month || currentMonthLocal();
+    if (!isValidMonth(month)) return res.status(400).json({ success: false, message: 'Month must be YYYY-MM' });
 
     // Get the authoritative financial snapshot for the month
     const financials = await financialService.getMonthlyFinancialSnapshot(month);
     const revenue = financials.revenue;
     const expense = financials.totalExpenses;
     const profit = financials.netProfit;
-    const profit_percentage = financials.marginPct;
 
     // Estimated production cost (from sales dispatch records, for informational per-product breakdown)
     const estimatedCost = await financialService.getMonthlyEstimatedProductionCost(month);
@@ -54,11 +55,16 @@ exports.getMonthlyProfitReport = async (req, res) => {
     res.json({
       success: true,
       month,
-      revenue,                         // Invoice-based revenue (matches Dashboard)
+      revenue,                         // Net sales excl. GST, issued invoices (matches Dashboard)
+      gst_output: financials.gstOutput,
+      gross_billed: financials.grossBilled,
+      collected: financials.collected,
+      receivables: financials.receivables,
       expense,                         // Actual operational expenses for the month
       estimated_cost: estimatedCost,   // Est. production cost from dispatch records (informational)
       profit,
-      profit_percentage: revenue ? Number(((profit / revenue) * 100).toFixed(2)) : 0
+      profit_percentage: financials.marginPct,
+      revenue_basis: financials.revenueBasis
     });
   } catch (err) {
     console.error('Monthly profit report error:', err);
@@ -179,6 +185,7 @@ exports.exportDailyProductionCsv = async (req, res) => {
 exports.exportMonthlyProfitExcel = async (req, res) => {
   try {
     const month = req.query.month || currentMonthLocal();
+    if (!isValidMonth(month)) return res.status(400).json({ success: false, message: 'Month must be YYYY-MM' });
 
     // Get the authoritative financial snapshot for the month
     const financials = await financialService.getMonthlyFinancialSnapshot(month);
@@ -198,11 +205,15 @@ exports.exportMonthlyProfitExcel = async (req, res) => {
     ];
 
     sheet.addRow({ metric: 'Month', value: month });
-    sheet.addRow({ metric: 'Revenue (Invoices, non-Draft)', value: revenue });
+    sheet.addRow({ metric: 'Net Sales (excl. GST, issued invoices)', value: revenue });
+    sheet.addRow({ metric: 'GST Output (CGST + SGST + IGST)', value: financials.gstOutput });
+    sheet.addRow({ metric: 'Gross Billed (incl. GST)', value: financials.grossBilled });
+    sheet.addRow({ metric: 'Collected (Paid invoices)', value: financials.collected });
+    sheet.addRow({ metric: 'Receivables (Pending + Overdue)', value: financials.receivables });
     sheet.addRow({ metric: 'Operational Expenses', value: expense });
     sheet.addRow({ metric: 'Est. Production Cost (Dispatch)', value: estimatedCost });
-    sheet.addRow({ metric: 'Net Profit (Revenue - Expenses)', value: profit });
-    sheet.addRow({ metric: 'Net Margin %', value: revenue ? `${((profit / revenue) * 100).toFixed(2)}%` : '0.00%' });
+    sheet.addRow({ metric: 'Net Profit (Net Sales - Expenses)', value: profit });
+    sheet.addRow({ metric: 'Net Margin %', value: `${financials.marginPct.toFixed(2)}%` });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="monthly_profit_${month}.xlsx"`);
@@ -219,19 +230,21 @@ exports.exportGstSalesPdf = async (req, res) => {
     const from = parseDateInput(req.query.from) || '1970-01-01';
     const to = parseDateInput(req.query.to) || todayLocal();
     const report = await Invoice.getSalesGstSummary(from, to);
+    const company = {};
+    (await Settings.getAll()).forEach((r) => { company[r.setting_key] = r.setting_value; });
     const doc = new PDFDocument({ size: 'A4', margin: 40 });
 
     // ── Company Branding Header ──────────────────────────────────────────
-    doc.fontSize(20).font('Helvetica-Bold').fillColor('#2c3e50').text('HARIT MANGAL INDUSTRIES', { align: 'left' });
+    doc.fontSize(20).font('Helvetica-Bold').fillColor('#2c3e50').text(String(company.COMPANY_NAME || 'Harit Mangal Industries').toUpperCase(), { align: 'left' });
     doc.fontSize(9).font('Helvetica').fillColor('#7f8c8d').text('Sustainable Energy & Pyrolysis Solutions', { align: 'left' });
     doc.moveDown(0.5);
 
     const addressX = doc.x;
     const addressY = doc.y;
     doc.fontSize(8).fillColor('#34495e');
-    doc.text('123 Industrial Area, Phase II', addressX, addressY);
-    doc.text('New Delhi, Delhi 110020, India');
-    doc.text('GSTIN: 07AAACH7400M1ZZ');
+    // Company details come from settings (this header used to hard-code a Delhi address and GSTIN).
+    doc.text(company.COMPANY_ADDRESS || 'Antri, Gwalior, Madhya Pradesh - 474006, India', addressX, addressY, { width: 300 });
+    doc.text(`GSTIN: ${company.COMPANY_GST || '23AAACH7400M1ZZ'}`);
     
     // Report Title
     doc.fontSize(16).font('Helvetica-Bold').fillColor('#2c3e50').text('GST SALES REPORT', 40, addressY, { align: 'right' });

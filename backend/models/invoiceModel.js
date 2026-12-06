@@ -30,13 +30,16 @@ const Invoice = {
       sgst,
       igst,
       total_amount,
-      payment_status
+      payment_status,
+      booking_id = null,
+      order_ref = null,
+      place_of_supply = null
     } = data;
 
     const [result] = await db.execute(
       `INSERT INTO invoices
-        (invoice_number, customer_id, customer_name, gst_number, address, phone, invoice_date, taxable_amount, cgst, sgst, igst, total_amount, payment_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (invoice_number, customer_id, customer_name, gst_number, address, phone, invoice_date, taxable_amount, cgst, sgst, igst, total_amount, payment_status, booking_id, order_ref, place_of_supply)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         invoice_number,
         customer_id || null,
@@ -50,10 +53,24 @@ const Invoice = {
         sgst,
         igst,
         total_amount,
-        payment_status
+        payment_status,
+        booking_id,
+        order_ref,
+        place_of_supply
       ]
     );
     return result.insertId;
+  },
+
+  // Phase 3 / H5: an issued invoice is cancelled, never deleted; its number stays used.
+  cancel: async (id, reason) => {
+    const [result] = await db.execute(
+      `UPDATE invoices SET payment_status = 'Cancelled', cancelled_at = CURRENT_TIMESTAMP, cancel_reason = ?,
+              updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND payment_status <> 'Cancelled'`,
+      [reason, id]
+    );
+    return result.affectedRows;
   },
 
   update: async (id, data) => {
@@ -72,7 +89,8 @@ const Invoice = {
       'sgst',
       'igst',
       'total_amount',
-      'payment_status'
+      'payment_status',
+      'place_of_supply'
     ];
 
     keys.forEach((key) => {
@@ -102,7 +120,8 @@ const Invoice = {
   },
 
   getSalesGstSummary: async (fromDate, toDate) => {
-    const conditions = [];
+    // Drafts are not issued invoices; cancelled ones stay listed with their status.
+    const conditions = ["payment_status <> 'Draft'"];
     const params = [];
 
     if (fromDate) {
@@ -114,7 +133,7 @@ const Invoice = {
       params.push(toDate);
     }
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const where = `WHERE ${conditions.join(' AND ')}`;
     const [rows] = await db.execute(`
       SELECT invoice_number, invoice_date, customer_name, gst_number, taxable_amount, cgst, sgst, igst, total_amount, payment_status
       FROM invoices

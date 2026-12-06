@@ -47,7 +47,7 @@ exports.getDashboardStats = async (req, res) => {
 
     // Check for invoice alerts
     const [pendingInvoices] = await db.execute(`SELECT COUNT(*) as count FROM invoices WHERE payment_status = 'Draft'`);
-    const [overdueInvoices] = await db.execute(`SELECT COUNT(*) as count FROM invoices WHERE payment_status = 'Unpaid' OR payment_status = 'Overdue'`);
+    const [overdueInvoices] = await db.execute(`SELECT COUNT(*) as count FROM invoices WHERE payment_status = 'Overdue'`);
 
     // Check for production anomalies (Yields outside typical ranges: Oil 40-45%, Carbon 30-35%, Steel 10-15%)
     const [anomalies] = await db.execute(`
@@ -116,7 +116,15 @@ exports.getDashboardStats = async (req, res) => {
           steel: batchSummary && batchSummary.total_steel ? parseFloat(batchSummary.total_steel) : 0,
           gas: batchSummary && batchSummary.total_gas ? parseFloat(batchSummary.total_gas) : 0
         },
+        // totalRevenue = net sales excl. GST (Phase 3 / H3); the rest sit alongside it.
         totalRevenue: parseFloat(totalRevenue || 0),
+        netSales: financials.netSales,
+        gstOutput: financials.gstOutput,
+        grossBilled: financials.grossBilled,
+        collected: financials.collected,
+        receivables: financials.receivables,
+        totalExpenses: financials.totalExpenses,
+        revenueBasis: financials.revenueBasis,
         netProfit: parseFloat(netProfit || 0),
         avgEfficiency: batchSummary && batchSummary.avg_efficiency ? parseFloat(batchSummary.avg_efficiency).toFixed(2) : "0.00"
       },

@@ -1265,7 +1265,7 @@ class MarketTrendsViewer {
             { label: 'Gas Remaining', value: this.formatStat(summary.currentGasStock ?? summary.totalProduction?.gas ?? null), unit: 'Nm³' },
             { label: 'Carbon Black Remaining', value: this.formatStat(summary.currentCarbonStock ?? summary.totalProduction?.carbon ?? null), unit: 'KG' },
             { label: 'Steel Remaining', value: this.formatStat(summary.currentSteelStock ?? summary.totalProduction?.steel ?? null), unit: 'KG' },
-            { label: 'Total Sales Amount', value: this.formatCurrency(summary.totalRevenue ?? 0), unit: '' },
+            { label: 'Net Sales (excl. GST)', value: this.formatCurrency(summary.totalRevenue ?? 0), unit: '' },
             { label: 'Estimated Profit', value: this.formatCurrency(summary.netProfit ?? 0), unit: '' }
         ];
 

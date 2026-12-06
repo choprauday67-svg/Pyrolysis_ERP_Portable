@@ -16,6 +16,43 @@ Verified on the `staging-phase0` Neon branch (PostgreSQL 18) and on local SQLite
 | Money rounding | `Math.round((v + EPSILON) * 100) / 100` mis-rounded about a third of half-paisa values (9% of ₹105.50 → 9.49); order pricing used 18% rounded once while invoices used two 9% halves, so the two could differ by ₹0.01 | `utils/money.js` rounds and taxes in integer paise (verified against exact integer arithmetic for every amount up to ₹20,000 and millions of sampled tax bases). Orders and invoices share `gstBreakdown`. No existing open order on staging is affected. |
 | Fresh SQLite database | Shipping failed: `no such column: stock_deducted` (the bookings rebuild in `server.js` dropped it) | Column re-added after the rebuild. |
 
+## Phase 3 business rules (C4, C5, H3, H5, H6)
+
+Needs `migrations/003_phase3_business_rules.sql` applied first (PostgreSQL);
+SQLite gets the same columns at startup (`config/sqliteSchema.js`).
+
+**Migration 003 status:** applied to the `staging-phase0` Neon branch only
+(2026-12-06, as the branch owner, in one transaction). No existing row changed:
+100 orders and 56 invoices before and after. `bookings_user_id_fkey` is now
+ON DELETE RESTRICT. `invoice_sequences` was seeded from existing numbers
+(INV202606 → 1, INV202609 → 7, INV202610 → 1, INV202612 → 37); the older
+`INV2026-00xx` numbers don't match the pattern and are ignored. The staging app
+role already had access to the new tables. **Not applied to production.** Apply
+it there (after a Neon backup branch) before deploying the Phase 3 code.
+
+**Historical discrepancy shows in the new figures:** gross billed (sum of stored
+invoice totals) is ₹13,319.50 lower than net sales + GST on staging. The whole
+gap comes from the 7 pre-Phase 2 invoices described below; the code reports the
+stored totals as they are and does not correct them.
+
+| Item | Was | Now |
+|---|---|---|
+| Revenue (H3) | Dashboard "revenue" was GST-inclusive invoice totals | Revenue = net sales (taxable value) of issued invoices — Pending, Paid or Overdue — excluding GST. Gross billed (incl. GST), GST output, collected and receivables are reported alongside. Profit = net sales − expenses. Draft and Cancelled invoices are excluded everywhere. |
+| Order lifecycle (C5) | Any status could be set from any status; shipped orders could be rejected | Fixed path: Pending Payment → Pending Approval → Accepted → (Processing) → Shipped → Completed. Reject/cancel only before shipping; a paid order that is rejected or cancelled gets `refund_due = 1` and its invoice is cancelled. Out-of-order or stale changes return **409**. Repeating the current status is a no-op. A "payment not received" action (`POST /api/bookings/:id/reject-payment`) returns the order to Pending Payment. Every step is logged in `booking_events` (`GET /api/bookings/:id/events`). |
+| Invoices (H5) | Issued invoices could be edited or deleted; a deleted number was issued again | Drafts (`DRAFT-…` number) stay editable and deletable. Issuing assigns the next `INVyyyymm-nnnn` number from `invoice_sequences` (never reused). Issued invoices are locked: only the payment status changes (`PATCH /api/invoices/:id/status`); otherwise cancel with a reason (`POST /api/invoices/:id/cancel`). The invoice of an active order is cancelled through the order. |
+| GST (H5) | Every invoice was CGST + SGST; buyer GSTIN not collected | Orders collect legal name, GSTIN (format-checked, must match the state), billing address and state. IGST applies when the place of supply is not Madhya Pradesh (23); manual invoices use the GSTIN's state. Place of supply, HSN and unit are stored and printed. The GST sales PDF header now comes from the company settings (it showed a Delhi address and GSTIN). |
+| Batches (C4) | Completed batches could have no outputs; status could go backwards | A Completed batch needs oil, carbon and steel outputs (0 allowed, not all 0). Status moves forward only. Implausible yields come back as warnings. Gas output can be entered. |
+| Deleting users (H6) | Deleting a buyer deleted their orders (ON DELETE CASCADE) | Refused with 409 when the user has orders or verified payments; deactivate instead. The foreign key is now ON DELETE RESTRICT on PostgreSQL. |
+
+`backend/scripts/order_state_report.sql` (read-only) lists existing rows that
+break the new rules (for example paid orders that were rejected before
+`refund_due` existed). Existing invoices and orders are not changed
+automatically.
+
+Behaviour changes for API callers: invoice requests with an invalid item now
+get 400 before anything is written (previously 500 and a rollback); accepting
+a rejected/cancelled order returns 409.
+
 ## Open: existing invoices with wrong totals (needs a business decision)
 
 `backend/scripts/invoice_health_check.sql` (read-only) lists invoices whose
@@ -28,12 +65,34 @@ correct them, and how (credit/debit note or re-issue), is for the business and
 its accountant; any correction should be a reviewed script run after taking a
 Neon backup branch.
 
+## Staging test data to clean up later (not removed yet)
+
+Phase 2 and Phase 3 test runs left records on the `staging-phase0` branch only.
+Identify them with read-only queries before any cleanup:
+
+- **Phase 3 orders:** `bookings.id` 122–127 (`payment_reference LIKE 'P3T%'`,
+  plus 124, a cancelled order with no payment reference). From now on the
+  test script also sets `billing_name = 'P3TEST order'` on every order.
+- **Order 128:** a `Pending Payment` order with no tag, created between the
+  Phase 3 and Phase 2 runs (11:31:55 UTC). Check it before deleting.
+- **Phase 3 invoices:** `customer_name LIKE 'P3TEST%'` (15 invoices,
+  INV202612-0038 … 0054 range) and the invoices linked to orders 122–127.
+- **Phase 3 batch:** `batch_number LIKE 'P3TEST-%'`.
+- **Linked rows:** `sales.booking_id` and `booking_events.booking_id` for those
+  orders (order 122 shipped, so it has one stock movement in `sales`).
+- **Phase 2:** `payment_reference LIKE 'P2TEST%'`, `customer_name LIKE 'P2TEST%'`,
+  `auth_attempts.email_hash = 'P2TXUNIT'` (already removed by its test).
+
+The invoice counters are not rolled back by a cleanup; the numbers used by test
+invoices simply stay used.
+
 ## Open: later phases
 
 - Month filters on `invoices.invoice_date` (a timestamp) still use the database
   session's time zone (UTC on Neon), so an invoice created between 00:00 and
   05:30 IST on the 1st counts in the previous month. Batch, sale and expense
-  dates are plain dates and are not affected. To be handled with the invoice
-  date/numbering work (H5).
-- Invoice numbers are still "last number + 1" (now serialised by a lock, so no
-  duplicates); the per-financial-year sequence table is part of H5.
+  dates are plain dates and are not affected. Invoices created by the app store
+  the IST date only (midnight), so this affects only older rows with a time.
+- Invoice numbers restart each month (`INVyyyymm-nnnn`), so they are unique
+  overall. If the accountant wants one series per financial year, only
+  `services/invoiceNumbering.js` needs to change.
