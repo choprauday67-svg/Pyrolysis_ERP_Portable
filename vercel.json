@@ -42,6 +42,38 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/inventory",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/inventory/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/sales",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/sales/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/batches",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/batches/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/production",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/production/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

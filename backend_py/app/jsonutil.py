@@ -122,6 +122,11 @@ def pg_param(value: Any) -> Any:
         return js_string(value)  # String(n), e.g. 1e-7 → "1e-7"
     if isinstance(value, str):
         return value
+    # Values read back from the database (e.g. an existing row reused in an UPDATE).
+    if isinstance(value, Decimal):
+        return js_string(float(value))
+    if isinstance(value, (dt.date, dt.datetime)):
+        return value.isoformat()
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -169,7 +174,7 @@ def js_number(value: Any) -> float:
         return 0.0
     if isinstance(value, bool):
         return 1.0 if value else 0.0
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float, Decimal)):
         return float(value)
     if isinstance(value, str):
         return _string_to_number(value)
@@ -231,3 +236,15 @@ def js_to_string_method(value: Any) -> str:
     if value is None or value is UNDEFINED:
         raise TypeError(f"Cannot read properties of {js_string(value)} (reading 'toString')")
     return js_string(value)
+
+
+def js_to_fixed(x: float, digits: int) -> str:
+    """Number.prototype.toFixed(digits): exact binary value, ties to the larger n."""
+    from decimal import ROUND_HALF_UP
+    if math.isnan(x):
+        return "NaN"
+    if abs(x) >= 1e21:
+        return js_number_to_string(x)
+    q = Decimal(x).copy_abs().quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+    text = f"{q:.{digits}f}"
+    return ("-" + text) if x < 0 and q != 0 else text

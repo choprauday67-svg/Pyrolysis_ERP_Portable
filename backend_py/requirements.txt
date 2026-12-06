@@ -8,3 +8,5 @@ psycopg[binary]==3.3.9
 PyJWT==2.15.1
 python-dotenv==1.2.4
 uvicorn==0.55.0
+# IANA time zones for zoneinfo (Windows has no system database)
+tzdata==2025.3

@@ -64,15 +64,12 @@ app.use('/api/auth', authRoutes);
 app.use('/api', authRoutes);
 app.post('/register', registerUser);
 app.post('/login', loginUser);
-app.use('/api/inventory', require('./routes/inventoryRoutes'));
-app.use('/api/production', require('./routes/batchRoutes'));
-app.use('/api/batches', require('./routes/batchRoutes'));
-app.use('/api/sales', require('./routes/salesRoutes'));
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/bookings', require('./routes/bookingRoutes'));
 app.use('/api/market-trends', require('./routes/commodityTrendRoutes'));
 // Served by FastAPI (backend_py/app/routers/): /api/customers, /api/suppliers,
-// /api/expenses, /api/rates, /api/settings — see middleware/fastapiProxy.js.
+// /api/expenses, /api/rates, /api/settings, /api/inventory, /api/sales,
+// /api/batches, /api/production — see middleware/fastapiProxy.js.
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));

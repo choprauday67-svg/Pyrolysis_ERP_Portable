@@ -19,6 +19,10 @@ const FASTAPI_PREFIXES = [
   '/api/expenses',
   '/api/rates',
   '/api/settings',
+  '/api/inventory',
+  '/api/sales',
+  '/api/batches',
+  '/api/production',
 ];
 
 const HOP_BY_HOP = new Set([

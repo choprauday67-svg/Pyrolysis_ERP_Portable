@@ -1,7 +1,8 @@
 # Phase 5: Express → FastAPI migration plan
 
 Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
-`expenses`, `rates`, `settings` (step 2). Every other module still runs in
+`expenses`, `rates`, `settings` (step 2); `inventory`, `sales`, `batches`
+(also mounted as `production`) (step 3). Every other module still runs in
 Express.
 
 ## Goal and rules
@@ -56,8 +57,12 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    modules that still use them; the write methods moved. market-trends is
    left for later: its 60 s timer runs inside the Node server, and the timer
    and the routes should move together.
-3. inventory, sales, batches (needs the `stock` advisory lock and the batch
-   rules).
+3. **done (step 3):** inventory, sales, batches/production, including the
+   Phase 3 batch rules. The stock calculation (`services/inventoryService.js`)
+   and `Sales.create` stay in Node: order shipping uses them inside its
+   `stock`-locked transaction and moves with bookings (step 6). The
+   `/api/inventory` and `/api/sales` handlers never took the `stock` lock in
+   Express either, so nothing changes there.
 4. users, then auth (bcrypt hashes are compatible with Python `bcrypt`;
    `auth_attempts` throttling and token issuing are ported together; FastAPI
    then becomes the token issuer).

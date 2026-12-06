@@ -1,59 +1,12 @@
 const db = require('../config/db');
 
+// The /api/batches and /api/production routes (and batch writes) moved to
+// FastAPI in Phase 5 (backend_py/app/routers/batches.py). These reads remain
+// for analytics, the dashboard and reports.
 const Batch = {
     getAll: async () => {
         const [rows] = await db.execute('SELECT * FROM batches ORDER BY date DESC');
         return rows;
-    },
-
-    getById: async (id) => {
-        const [rows] = await db.execute('SELECT * FROM batches WHERE id = ?', [id]);
-        return rows[0];
-    },
-
-    // Phase 3 / C4: outputs and end_time are now stored on create (they were
-    // silently dropped before). Validation lives in batchController.
-    create: async (data) => {
-        const { batch_number, input_tyres, status, start_time, end_time, date } = data;
-        const dateStr = date ? (typeof date === 'string' ? date : date.toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
-        const startTimeStr = start_time ? (typeof start_time === 'string' ? start_time : start_time.toISOString().slice(0, 19).replace('T', ' ')) : null;
-        const outputs = ['oil_output', 'carbon_output', 'steel_output', 'gas_output'].map((f) =>
-            data[f] === undefined ? null : data[f]);
-        const [result] = await db.execute(
-            `INSERT INTO batches (batch_number, input_tyres, oil_output, carbon_output, steel_output, gas_output, status, start_time, end_time, date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [batch_number, input_tyres, ...outputs, status || 'Planned', startTimeStr, end_time || null, dateStr]
-        );
-        return result.insertId;
-    },
-
-    update: async (id, data) => {
-        const fields = [];
-        const values = [];
-
-        // Dynamic update fields
-        const possibleFields = ['batch_number', 'input_tyres', 'oil_output', 'gas_output', 'carbon_output', 'steel_output', 'status', 'start_time', 'end_time', 'date'];
-        
-        possibleFields.forEach(field => {
-            if (data[field] !== undefined) {
-                fields.push(`${field} = ?`);
-                values.push(data[field]);
-            }
-        });
-
-        if (fields.length === 0) return 0;
-
-        values.push(id);
-        const [result] = await db.execute(
-            `UPDATE batches SET ${fields.join(', ')} WHERE id = ?`,
-            values
-        );
-        return result.affectedRows;
-    },
-
-    delete: async (id) => {
-        const [result] = await db.execute('DELETE FROM batches WHERE id = ?', [id]);
-        return result.affectedRows;
     },
 
     getSummary: async () => {

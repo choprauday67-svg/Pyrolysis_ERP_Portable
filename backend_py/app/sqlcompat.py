@@ -58,3 +58,12 @@ def db_error_message(err: BaseException) -> str:
     if primary:
         return primary
     return str(orig or err)
+
+
+class JsError(Exception):
+    """An error whose message an Express controller sent to the client as-is
+    (`res.status(500).json({ message: error.message })`)."""
+
+
+def error_text(err: BaseException) -> str:
+    return str(err) if isinstance(err, JsError) else db_error_message(err)

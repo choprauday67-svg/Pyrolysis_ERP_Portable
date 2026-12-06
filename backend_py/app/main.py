@@ -19,7 +19,7 @@ from .config import get_settings
 from .errors import ApiError, express_not_found_html
 from .jsonutil import error_response
 from .middleware import BodyMiddleware, SecurityMiddleware
-from .routers import customers, expenses, rates, settings, suppliers
+from .routers import batches, customers, expenses, inventory, rates, sales, settings, suppliers
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("pyrolysis.api")
@@ -32,8 +32,9 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Pyrolysis ERP API", docs_url=None, redoc_url=None,
                   openapi_url=None, redirect_slashes=False)
 
-    for module in (customers, suppliers, expenses, rates, settings):
-        app.include_router(module.router)
+    for router in (customers.router, suppliers.router, expenses.router, rates.router, settings.router,
+                   inventory.router, sales.router, batches.batches_router, batches.production_router):
+        app.include_router(router)
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError):

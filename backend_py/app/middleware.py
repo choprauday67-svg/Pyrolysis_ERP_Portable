@@ -30,6 +30,10 @@ MIGRATED_PREFIXES = (
     "/api/expenses",
     "/api/rates",
     "/api/settings",
+    "/api/inventory",
+    "/api/sales",
+    "/api/batches",
+    "/api/production",
 )
 
 CSP_REPORT_ONLY = "; ".join([

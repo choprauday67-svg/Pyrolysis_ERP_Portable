@@ -5,9 +5,12 @@
 Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
 
 - **Migrated:** `/api/customers` (step 1); `/api/suppliers`, `/api/expenses`,
-  `/api/rates`, `/api/settings` (step 2). Same URLs, status codes, messages
-  and JSON; checked read-only against `staging-phase0` (step 2: byte-identical
-  to the removed Express controllers for every GET and every error case).
+  `/api/rates`, `/api/settings` (step 2); `/api/inventory`, `/api/sales`,
+  `/api/batches` and `/api/production` (step 3). Same URLs, status codes,
+  messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
+  byte-identical to the removed Express controllers for every GET and every
+  error case; batch warnings and completion rules identical to the JS
+  functions on all stored batches).
   Everything else is still Express.
 - **Running locally now needs two processes:** Express and the FastAPI
   service (`backend_py`). Without FastAPI the migrated routes return 502
@@ -36,9 +39,15 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   - `/api/rates` 500 bodies have no `success` field; `POST /api/rates`
     accepts any `product_type`/`unit_price` without validation.
   - `POST /api/settings/bulk` accepts any key.
-- Small internal difference: a supplier create/update (duplicate check,
-  write, read-back) now runs in one transaction instead of three separate
-  statements. The responses are the same.
+- Unchanged on purpose in step 3: `/api/inventory` and `/api/sales` 500s
+  carry the error text (database message or the JS TypeError text, e.g.
+  `Cannot destructure property 'supplier_id' of 'req.body' as it is
+  undefined.`); `PUT /api/inventory/:id` writes all four fields as sent.
+- Small internal difference: multi-statement writes (supplier, expense,
+  inventory, sales and batch create/update: check, write, read-back) now run
+  in one transaction instead of separate statements. The responses are the
+  same.
+- New Python dependency `tzdata` (time zones for `Asia/Kolkata` on Windows).
 - Write paths of the migrated modules (create/update/delete, settings and
   rates saves) were not executed against staging (no data changes); they
   are part of the final audit on a fresh Neon branch.
