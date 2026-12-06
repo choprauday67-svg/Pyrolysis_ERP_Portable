@@ -2,21 +2,33 @@ const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { normalizeRole } = require('../middleware/auth');
+const { checkNewPassword, cleanText, isValidEmail, LIMITS } = require('../utils/validation');
+const throttle = require('../services/authThrottle');
 
 const { getJwtSecret } = require('../config/jwt');
 
 // Resolved at load time so a missing secret in production fails the deploy loudly.
 const JWT_SECRET = getJwtSecret();
 
-const generateToken = (id, role) => {
-  return jwt.sign({ id, role: normalizeRole(role) }, JWT_SECRET, {
-    expiresIn: '30d',
+// Token lifetime: 12 hours by default (was 30 days). `tv` is the user's
+// token_version; protect() rejects the token once that changes.
+const TOKEN_TTL = process.env.JWT_EXPIRES_IN || '12h';
+
+const generateToken = (id, role, tokenVersion = 0) => {
+  return jwt.sign({ id, role: normalizeRole(role), tv: Number(tokenVersion) || 0 }, JWT_SECRET, {
+    expiresIn: TOKEN_TTL,
+    algorithm: 'HS256',
   });
 };
 
 // REGISTER (Public self-registration for Buyers only)
 exports.registerUser = async (req, res) => {
   try {
+    const blockedFor = await throttle.registrationBlockedFor(req);
+    if (blockedFor) {
+      return throttle.sendTooMany(res, blockedFor, "Too many registrations from this network. Please try again later.");
+    }
+
     const rawName = req.body.name || req.body.fullName || req.body.organization || req.body.companyName || req.body.username || '';
     const cleanName = typeof rawName === 'string' ? rawName.trim() : '';
     const cleanEmail = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -29,16 +41,18 @@ exports.registerUser = async (req, res) => {
       });
     }
 
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ 
-        success: false, 
-        message: "Password must be at least 6 characters long" 
-      });
+    const passwordError = checkNewPassword(password);
+    if (passwordError) {
+      return res.status(400).json({ success: false, message: passwordError });
+    }
+
+    const nameCheck = cleanText(cleanName, { field: 'Name', max: LIMITS.name, required: true });
+    if (nameCheck.error) {
+      return res.status(400).json({ success: false, message: nameCheck.error });
     }
 
     // Basic email format validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(cleanEmail)) {
+    if (!isValidEmail(cleanEmail)) {
       return res.status(400).json({ 
         success: false, 
         message: "Please provide a valid email address" 
@@ -64,11 +78,12 @@ exports.registerUser = async (req, res) => {
 
     const [result] = await db.query(
       "INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)",
-      [cleanName, cleanEmail, hashedPassword, assignedRole]
+      [nameCheck.value, cleanEmail, hashedPassword, assignedRole]
     );
 
     const newUserId = result.insertId;
-    const token = generateToken(newUserId, assignedRole);
+    await throttle.recordRegistration(req, cleanEmail);
+    const token = generateToken(newUserId, assignedRole, 0);
 
     res.status(201).json({ 
       success: true,
@@ -76,7 +91,7 @@ exports.registerUser = async (req, res) => {
       token,
       user: {
         id: newUserId,
-        name: cleanName,
+        name: nameCheck.value,
         email: cleanEmail,
         role: assignedRole,
         is_active: 1
@@ -95,42 +110,49 @@ exports.loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ success: false, message: "Please provide email and password" });
     }
 
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const cleanPassword = typeof password === 'string' ? password.trim() : password;
+    const cleanEmail = email.trim().toLowerCase();
+
+    const blockedFor = await throttle.loginBlockedFor(req, cleanEmail);
+    if (blockedFor) {
+      return throttle.sendTooMany(res, blockedFor, "Too many failed sign-in attempts. Please wait 15 minutes and try again.");
+    }
 
     const [users] = await db.query(
-      "SELECT * FROM users WHERE LOWER(TRIM(email)) = ?",
+      "SELECT id, name, email, password, role, is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE LOWER(TRIM(email)) = ?",
       [cleanEmail]
     );
+    const user = users[0];
 
+    // Compare the password as typed; fall back to the trimmed form, which is
+    // what earlier versions compared, so existing logins keep working.
+    let isMatch = false;
+    if (user) {
+      isMatch = await bcrypt.compare(password, user.password);
+      if (!isMatch && password.trim() !== password) {
+        isMatch = await bcrypt.compare(password.trim(), user.password);
+      }
+    }
 
-
-
-    if (users.length === 0) {
+    if (!isMatch) {
+      await throttle.recordLoginFailure(req, cleanEmail);
       return res.status(401).json({ success: false, message: "Invalid credentials" });
     }
 
-    const user = users[0];
-
-    // Check if account is active
-    if (user.is_active === 0 || user.is_active === false) {
+    // Status is checked only after a correct password, so the message does not
+    // tell someone guessing whether an account exists.
+    if (Number(user.is_active) === 0 || user.is_active === false) {
       return res.status(403).json({ success: false, message: "Account is deactivated. Please contact an administrator." });
     }
 
-    const isMatch = await bcrypt.compare(cleanPassword, user.password);
-
-
-    if (!isMatch) {
-      return res.status(401).json({ success: false, message: "Invalid credentials" });
-    }
+    await throttle.clearLoginFailures(cleanEmail);
 
     const normalizedRole = normalizeRole(user.role);
 
-    const token = generateToken(user.id, normalizedRole);
+    const token = generateToken(user.id, normalizedRole, user.token_version);
 
     res.json({
       success: true,

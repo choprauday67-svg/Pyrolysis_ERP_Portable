@@ -100,9 +100,10 @@ async function runRbacAuditTests() {
   const buyerTrends = await request('/api/market-trends/commodities', 'GET', null, buyerToken);
   check('Buyer -> GET /api/market-trends/commodities (200)', buyerTrends.status === 200);
 
-  // Buyer Data Isolation: another buyer with id 99999 cannot see buyer's data
+  // Buyer Data Isolation: a token for a user that does not exist (id 99999) is
+  // refused outright, because protect() now checks the user in the database.
   const otherBuyerBookings = await request('/api/bookings/my', 'GET', null, otherBuyerToken);
-  check('Buyer Data Isolation -> other buyer cannot see another buyer bookings', otherBuyerBookings.status === 200 && Array.isArray(otherBuyerBookings.data.data) && otherBuyerBookings.data.data.length === 0);
+  check('Buyer Data Isolation -> token for non-existent user is rejected (401)', otherBuyerBookings.status === 401);
 
   // Buyer Forbidden on all internal ERP routes:
   const buyerBlocked = [

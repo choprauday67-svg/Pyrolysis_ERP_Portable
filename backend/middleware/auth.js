@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const db = require('../config/db');
 
 const { getJwtSecret } = require('../config/jwt');
 
@@ -18,7 +19,11 @@ const normalizeRole = (role) => {
 
 
 // ─── Token Verification Middleware ──────────────────────────────────────────
-exports.protect = (req, res, next) => {
+// The token proves identity only. Role and active status are read from the
+// database on every request, so deactivating a user, changing their role or
+// changing their password takes effect immediately (token_version check).
+// Tokens issued before token_version existed carry no `tv` and count as 0.
+exports.protect = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -27,15 +32,38 @@ exports.protect = (req, res, next) => {
 
   const token = authHeader.split(" ")[1];
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+  } catch (err) {
+    return res.status(401).json({ success: false, message: "Invalid or expired token" });
+  }
+
+  try {
+    const [rows] = await db.execute(
+      'SELECT id, role, COALESCE(is_active, 1) AS is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE id = ?',
+      [decoded.id]
+    );
+    const user = rows[0];
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Account no longer exists" });
+    }
+    if (Number(user.is_active) === 0) {
+      return res.status(401).json({ success: false, message: "Account is deactivated. Please contact an administrator." });
+    }
+    if (Number(decoded.tv || 0) !== Number(user.token_version)) {
+      return res.status(401).json({ success: false, message: "Session expired. Please sign in again." });
+    }
+
     req.user = {
       ...decoded,
-      role: normalizeRole(decoded.role)
+      id: Number(user.id),
+      role: normalizeRole(user.role)
     };
     next();
   } catch (err) {
-    return res.status(401).json({ success: false, message: "Invalid or expired token" });
+    console.error('Auth lookup error:', err.message);
+    return res.status(503).json({ success: false, message: "Authentication service unavailable" });
   }
 };
 

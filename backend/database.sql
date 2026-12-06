@@ -10,8 +10,18 @@ CREATE TABLE IF NOT EXISTS users (
     password TEXT NOT NULL,
     role TEXT DEFAULT 'Buyer' CHECK (role IN ('Admin', 'Production Employee', 'Accountant', 'Buyer', 'Employee', 'Worker', 'Customer')),
     is_active INTEGER DEFAULT 1,
+    token_version INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1b. Login / registration throttling
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('login_failure', 'register')),
+    email_hash TEXT,
+    ip TEXT,
+    attempted_at INTEGER NOT NULL
 );
 
 -- 2. Suppliers Table (Raw Tyre Suppliers)

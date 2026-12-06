@@ -54,11 +54,25 @@ CREATE TABLE IF NOT EXISTS users (
     role       TEXT        NOT NULL DEFAULT 'Buyer'
                            CHECK (role IN ('Admin', 'Production Employee', 'Accountant', 'Buyer', 'Employee', 'Worker', 'Customer')),
     is_active  INTEGER     NOT NULL DEFAULT 1,
+    token_version INTEGER  NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_role  ON users(role);
+-- Existing databases: migrations/001_phase1_security.sql adds token_version.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
+-- ── 1b. Login / registration throttling (no plain emails stored) ─────────────
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id           BIGSERIAL PRIMARY KEY,
+    kind         TEXT    NOT NULL CHECK (kind IN ('login_failure', 'register')),
+    email_hash   TEXT,
+    ip           TEXT,
+    attempted_at BIGINT  NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_email ON auth_attempts (kind, email_hash, attempted_at);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_ip    ON auth_attempts (kind, ip, attempted_at);
 
 -- ── 2. Customers Directory ───────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS customers (
@@ -262,9 +276,8 @@ CREATE INDEX IF NOT EXISTS idx_cph_timestamp    ON commodity_price_history(times
 -- Base Seed Data (idempotent, only applies if empty)
 -- =============================================================================
 
-INSERT INTO users (name, email, password, role, is_active)
-VALUES ('Admin User', 'admin@pyrolysis.com', '$2b$10$hvwH2cSirbOzGxE95JxRZeZKktjqJR8HiMfFL4Fe8PbzzSV1Tmt0G', 'Admin', 1)
-ON CONFLICT (email) DO NOTHING;
+-- No default users are created. Create the first administrator with
+--   ADMIN_EMAIL=... ADMIN_PASSWORD=... node scripts/create_admin.js
 
 INSERT INTO settings (setting_key, setting_value) VALUES
     ('TYRE_LIMIT',    '1000'),

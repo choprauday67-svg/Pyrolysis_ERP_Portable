@@ -7,6 +7,7 @@
  * commodity prices).
  */
 
+require('./scripts/localOnlyGuard')('seed.js');
 const bcrypt = require('bcryptjs');
 const db = require('./config/db');
 

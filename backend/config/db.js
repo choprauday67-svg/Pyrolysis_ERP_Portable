@@ -186,24 +186,13 @@ function initSqliteSchema(rawDb) {
       rawDb.prepare("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1").run();
     }
 
-    // Ensure default seed users exist
-    const bcrypt = require('bcryptjs');
-    const defaultUsers = [
-      ['Admin User', 'admin@pyrolysis.com', 'admin123', 'Admin'],
-      ['Plant Operator', 'employee@pyrolysis.com', 'employee123', 'Production Employee'],
-      ['Senior Accountant', 'accountant@pyrolysis.com', 'accountant123', 'Accountant'],
-      ['Key Buyer', 'buyer@pyrolysis.com', 'buyer123', 'Buyer']
-    ];
+    // Phase 1 security schema (token_version, auth_attempts)
+    const runtime = require('./runtime');
+    runtime.ensureSqliteSecuritySchema(rawDb);
 
-    for (const [name, email, pass, role] of defaultUsers) {
-      const existingU = rawDb.prepare("SELECT id, role FROM users WHERE LOWER(TRIM(email)) = ?").get(email.toLowerCase());
-      if (!existingU) {
-        const hashed = bcrypt.hashSync(pass, 10);
-        rawDb.prepare("INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)").run(name, email, hashed, role);
-      } else if (existingU.role !== role && (existingU.role === 'Worker' || existingU.role === 'Employee' || existingU.role === 'Customer')) {
-        rawDb.prepare("UPDATE users SET role = ?, is_active = 1 WHERE id = ?").run(role, existingU.id);
-      }
-    }
+    // Demo accounts: only with SEED_DEMO_USERS=true, never in production,
+    // and existing accounts are never changed or reactivated.
+    runtime.seedDemoUsersSqlite(rawDb);
 
     // Ensure booking and invoice schema enhancements
     const invCols = rawDb.prepare("PRAGMA table_info(invoices)").all();

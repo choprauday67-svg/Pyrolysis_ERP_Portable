@@ -1,6 +1,7 @@
 'use strict';
 
 const Booking = require('../models/bookingModel');
+const { cleanText, isValidPaymentReference, LIMITS } = require('../utils/validation');
 const Rates = require('../models/ratesModel');
 const Invoice = require('../models/invoiceModel');
 const InvoiceItem = require('../models/invoiceItemModel');
@@ -28,8 +29,20 @@ exports.createBooking = async (req, res) => {
     try {
         const { product_type, quantity, payment_method, payment_reference, delivery_address, notes } = req.body;
         const numQty = parseFloat(quantity);
-        if (!numQty || numQty <= 0) {
+        if (!numQty || numQty <= 0 || !Number.isFinite(numQty)) {
             return res.status(400).json({ success: false, message: "Invalid quantity for booking" });
+        }
+
+        const addressCheck = cleanText(delivery_address, { field: 'Delivery address', max: LIMITS.address });
+        const notesCheck = cleanText(notes, { field: 'Notes', max: LIMITS.notes });
+        const methodCheck = cleanText(payment_method, { field: 'Payment method', max: LIMITS.paymentMethod });
+        const textError = addressCheck.error || notesCheck.error || methodCheck.error;
+        if (textError) {
+            return res.status(400).json({ success: false, message: textError });
+        }
+        if (payment_reference && typeof payment_reference === 'string' && payment_reference.trim()
+            && !isValidPaymentReference(payment_reference)) {
+            return res.status(400).json({ success: false, message: "Transaction / UTR reference must be 6-40 letters, digits, '_', '-' or '/'" });
         }
 
         const unitRate = await Rates.getRate(product_type);
@@ -143,8 +156,15 @@ exports.submitPayment = async (req, res) => {
         }
 
         const { payment_method, payment_reference } = req.body;
-        if (!payment_reference || !payment_reference.trim()) {
+        if (!payment_reference || typeof payment_reference !== 'string' || !payment_reference.trim()) {
             return res.status(400).json({ success: false, message: "Transaction / UTR reference number is required" });
+        }
+        if (!isValidPaymentReference(payment_reference)) {
+            return res.status(400).json({ success: false, message: "Transaction / UTR reference must be 6-40 letters, digits, '_', '-' or '/'" });
+        }
+        const methodCheck = cleanText(payment_method, { field: 'Payment method', max: LIMITS.paymentMethod });
+        if (methodCheck.error) {
+            return res.status(400).json({ success: false, message: methodCheck.error });
         }
 
         // The authoritative amount is the booking's grand_total

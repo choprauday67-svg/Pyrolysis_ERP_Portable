@@ -378,10 +378,10 @@
           div.innerHTML = `<div class="preview-table-wrap"><table>
             <thead><tr><th>Batch</th><th>Input (kg)</th><th>Oil (L)</th><th>Carbon (kg)</th><th>Steel (kg)</th><th>Gas (m³)</th><th>Status</th></tr></thead>
             <tbody>${rows.map(r => `<tr>
-              <td>${r.batch_number}</td><td>${r.input_tyres}</td>
-              <td>${r.oil_output || '–'}</td><td>${r.carbon_output || '–'}</td>
-              <td>${r.steel_output || '–'}</td><td>${r.gas_output || '–'}</td>
-              <td><span class="status-pill">${r.status}</span></td>
+              <td>${escapeHtml(r.batch_number)}</td><td>${escapeHtml(r.input_tyres)}</td>
+              <td>${escapeHtml(r.oil_output || '–')}</td><td>${escapeHtml(r.carbon_output || '–')}</td>
+              <td>${escapeHtml(r.steel_output || '–')}</td><td>${escapeHtml(r.gas_output || '–')}</td>
+              <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
             </tr>`).join('')}</tbody>
           </table></div>`;
         });
@@ -402,7 +402,7 @@
             <div class="stat"><small>Invoice Revenue</small><strong>${fmt(data.revenue)}</strong></div>
             <div class="stat"><small>Operational Expenses</small><strong>${fmt(data.expense)}</strong></div>
             <div class="stat"><small>Net Profit</small><strong style="color:${profitColor}">${fmt(data.profit)}</strong></div>
-            <div class="stat"><small>Net Margin %</small><strong>${data.profit_percentage}%</strong></div>
+            <div class="stat"><small>Net Margin %</small><strong>${escapeHtml(data.profit_percentage)}%</strong></div>
           </div>`;
         });
       });
@@ -427,15 +427,15 @@
               totalTax   += Number(r.taxable_amount || 0);
               grandTotal += Number(r.total_amount || 0);
               return `<tr>
-                <td>${r.invoice_number}</td>
+                <td>${escapeHtml(r.invoice_number)}</td>
                 <td>${new Date(r.invoice_date).toLocaleDateString('en-IN')}</td>
-                <td>${r.customer_name}</td>
+                <td>${escapeHtml(r.customer_name)}</td>
                 <td>${fmt(r.taxable_amount)}</td>
                 <td>${fmt(r.cgst)}</td>
                 <td>${fmt(r.sgst)}</td>
                 <td>${fmt(r.igst)}</td>
                 <td><strong>${fmt(r.total_amount)}</strong></td>
-                <td><span class="status-pill status-${r.payment_status.toLowerCase()}">${r.payment_status}</span></td>
+                <td><span class="status-pill status-${escapeHtml(String(r.payment_status || '').toLowerCase())}">${escapeHtml(r.payment_status)}</span></td>
               </tr>`;
             }).join('')}</tbody>
             <tfoot><tr style="font-weight:600;border-top:2px solid rgba(255,255,255,0.1);">

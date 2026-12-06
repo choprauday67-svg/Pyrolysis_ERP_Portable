@@ -852,9 +852,9 @@ class MarketTrendsViewer {
 
             return `
             <div class="commodity-stat">
-                <strong>${this.displayNames[c.name] || c.name}</strong>
+                <strong>${escapeHtml(this.displayNames[c.name] || c.name)}</strong>
                 <div class="commodity-price">₹${displayPrice} / ${unit}</div>
-                <div class="commodity-trend ${c.trend}">${c.trend === 'up' ? '↑' : c.trend === 'down' ? '↓' : '→'} ${c.changePercentage}% • ${explanation}</div>
+                <div class="commodity-trend ${escapeHtml(c.trend)}">${c.trend === 'up' ? '↑' : c.trend === 'down' ? '↓' : '→'} ${escapeHtml(c.changePercentage)}% • ${explanation}</div>
             </div>
         `;
         }).join('');
@@ -1027,7 +1027,7 @@ class MarketTrendsViewer {
             const trendEmoji = price.trend_direction === 'up' ? '📈' : 
                                price.trend_direction === 'down' ? '📉' : '➡️';
             document.getElementById('trend-direction').textContent = 
-                `${trendEmoji} ${price.trend_direction.toUpperCase()}`;
+                `${trendEmoji} ${escapeHtml(price.trend_direction.toUpperCase())}`;
 
         } catch (err) {
             console.error('Error updating stats:', err);
@@ -1038,7 +1038,7 @@ class MarketTrendsViewer {
     showError(message) {
         const summaryDiv = document.getElementById('summary-stats');
         if (summaryDiv) {
-            summaryDiv.innerHTML = `<div style="color: #f44336; padding: 20px; text-align: center;">${message}</div>`;
+            summaryDiv.innerHTML = `<div style="color: #f44336; padding: 20px; text-align: center;">${escapeHtml(message)}</div>`;
         }
     }
 
@@ -1277,10 +1277,10 @@ class MarketTrendsViewer {
             const cardEl = document.createElement('div');
             cardEl.className = 'stat-card market-trends-injected-card';
             cardEl.innerHTML = `
-                <div class="stat-title">${card.label}</div>
+                <div class="stat-title">${escapeHtml(card.label)}</div>
                 <div style="display:flex;align-items:baseline;gap:0.5rem;">
-                    <div class="stat-value" style="font-size:2.5rem">${card.value}</div>
-                    ${card.unit ? `<span style="color:var(--text-secondary);font-size:1.2rem;font-weight:800">${card.unit}</span>` : ''}
+                    <div class="stat-value" style="font-size:2.5rem">${escapeHtml(card.value)}</div>
+                    ${card.unit ? `<span style="color:var(--text-secondary);font-size:1.2rem;font-weight:800">${escapeHtml(card.unit)}</span>` : ''}
                 </div>
                 <div style="margin-top:1rem;color:var(--text-secondary);font-size:0.9rem;font-weight:700;">
                     ${card.value === 'N/A' ? 'Inventory not available' : 'Live summary from dashboard data'}
@@ -1442,28 +1442,28 @@ class MarketTrendsViewer {
                         <div class="rate-control-card">
                             <label for="plant-intel-rate-oil">Current Oil Selling Rate</label>
                             <div class="rate-control-input-row">
-                                <input id="plant-intel-rate-oil" type="number" step="0.1" min="0" value="${this.priceSettings.oil}" />
+                                <input id="plant-intel-rate-oil" type="number" step="0.1" min="0" value="${escapeHtml(this.priceSettings.oil)}" />
                                 <span>₹ / L</span>
                             </div>
                         </div>
                         <div class="rate-control-card">
                             <label for="plant-intel-rate-energy">Energy Recovery Value</label>
                             <div class="rate-control-input-row">
-                                <input id="plant-intel-rate-energy" type="number" step="0.1" min="0" value="${this.priceSettings.energy}" />
+                                <input id="plant-intel-rate-energy" type="number" step="0.1" min="0" value="${escapeHtml(this.priceSettings.energy)}" />
                                 <span>₹ / Nm³</span>
                             </div>
                         </div>
                         <div class="rate-control-card">
                             <label for="plant-intel-rate-carbon">Current Carbon Selling Rate</label>
                             <div class="rate-control-input-row">
-                                <input id="plant-intel-rate-carbon" type="number" step="0.1" min="0" value="${this.priceSettings.carbon}" />
+                                <input id="plant-intel-rate-carbon" type="number" step="0.1" min="0" value="${escapeHtml(this.priceSettings.carbon)}" />
                                 <span>₹ / KG</span>
                             </div>
                         </div>
                         <div class="rate-control-card">
                             <label for="plant-intel-rate-steel">Steel Selling Rate</label>
                             <div class="rate-control-input-row">
-                                <input id="plant-intel-rate-steel" type="number" step="0.1" min="0" value="${this.priceSettings.steel}" />
+                                <input id="plant-intel-rate-steel" type="number" step="0.1" min="0" value="${escapeHtml(this.priceSettings.steel)}" />
                                 <span>₹ / KG</span>
                             </div>
                         </div>
@@ -1513,7 +1513,7 @@ class MarketTrendsViewer {
             </div>
             <div class="plant-intel-recommendations">
                 <h3>Recommendations</h3>
-                <ul>${analytics.recommendations.map(item => `<li>${item}</li>`).join('')}</ul>
+                <ul>${analytics.recommendations.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
                 <div class="plant-intel-flag"><span></span> Operational insights updated from live ERP data.</div>
             </div>
         `;
@@ -1541,14 +1541,14 @@ class MarketTrendsViewer {
             const explanation = this.getTrendExplanation(commodity.trend, commodity.name);
 
             return `
-            <div class="market-trends-mini-card" data-commodity="${commodity.name}">
+            <div class="market-trends-mini-card" data-commodity="${escapeHtml(commodity.name)}">
                 <div class="mini-card-header">
                     <span>${label}</span>
                     <strong>₹${displayPrice}</strong>
                 </div>
                 <div class="mini-card-subtitle">/ ${unit}</div>
-                <div class="mini-card-meta ${commodity.trend}">
-                    ${commodity.trend === 'up' ? '▲' : commodity.trend === 'down' ? '▼' : '→'} ${commodity.changePercentage}%
+                <div class="mini-card-meta ${escapeHtml(commodity.trend)}">
+                    ${commodity.trend === 'up' ? '▲' : commodity.trend === 'down' ? '▼' : '→'} ${escapeHtml(commodity.changePercentage)}%
                     <div class="mini-card-explanation">${explanation}</div>
                 </div>
                 <div class="trend-sparkline"></div>

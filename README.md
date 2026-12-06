@@ -16,12 +16,24 @@ This is a portable version of the Pyrolysis ERP application that can run on any 
 
 4. **Open your browser** and go to `http://localhost:5000`
 
-## Default Login
+## First Login
 
-- **Email**: admin@pyrolysis.com
-- **Password**: admin123
+No accounts with default passwords are created any more. Create the first
+administrator from the `backend` folder (choose your own password, at least
+10 characters):
 
-The application includes sample data for testing.
+```
+set ADMIN_EMAIL=you@example.com
+set ADMIN_PASSWORD=your-own-strong-password
+node scripts/create_admin.js
+```
+
+For local development and the automated tests only, demo accounts can be
+created by setting `SEED_DEMO_USERS=true` in `backend/.env`. They are never
+created in production.
+
+Set `JWT_SECRET` (at least 32 random characters) in `backend/.env`; see
+`backend/.env.example`.
 
 ## Features
 

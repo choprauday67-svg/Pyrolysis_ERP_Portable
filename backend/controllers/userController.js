@@ -3,6 +3,7 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/userModel');
 const { normalizeRole } = require('../middleware/auth');
+const { checkNewPassword, cleanText, isValidEmail, LIMITS } = require('../utils/validation');
 
 // Get all users
 exports.getAllUsers = async (req, res) => {
@@ -38,8 +39,17 @@ exports.createUser = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Name, email, and password are required' });
         }
 
-        if (password.length < 6) {
-            return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long' });
+        const passwordError = checkNewPassword(password);
+        if (passwordError) {
+            return res.status(400).json({ success: false, message: passwordError });
+        }
+
+        const nameCheck = cleanText(name, { field: 'Name', max: LIMITS.name, required: true });
+        if (nameCheck.error) {
+            return res.status(400).json({ success: false, message: nameCheck.error });
+        }
+        if (typeof email !== 'string' || !isValidEmail(email.trim().toLowerCase())) {
+            return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
         }
 
         const validRoles = ['Admin', 'Production Employee', 'Accountant', 'Buyer'];
@@ -56,7 +66,7 @@ exports.createUser = async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
         const insertId = await User.create({
-            name: name.trim(),
+            name: nameCheck.value,
             email: email.trim().toLowerCase(),
             password: hashedPassword,
             role: normalized,
@@ -90,6 +100,11 @@ exports.updateUser = async (req, res) => {
         const newRole = role ? normalizeRole(role) : existing.role;
         const activeState = is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active;
 
+        const validRoles = ['Admin', 'Production Employee', 'Accountant', 'Buyer'];
+        if (role && !validRoles.includes(newRole)) {
+            return res.status(400).json({ success: false, message: `Invalid role. Allowed roles: ${validRoles.join(', ')}` });
+        }
+
         // Guard: Prevent Admin from removing their own Admin role or deactivating their own account
         if (currentAdminId === targetId) {
             if (newRole !== 'Admin') {
@@ -106,6 +121,16 @@ exports.updateUser = async (req, res) => {
             }
         }
 
+        if (name !== undefined) {
+            const nameCheck = cleanText(name, { field: 'Name', max: LIMITS.name, required: true });
+            if (nameCheck.error) {
+                return res.status(400).json({ success: false, message: nameCheck.error });
+            }
+        }
+        if (email !== undefined && email !== '' && (typeof email !== 'string' || !isValidEmail(email.trim().toLowerCase()))) {
+            return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
+        }
+
         // Email uniqueness check if changing email
         if (email && email.toLowerCase() !== existing.email.toLowerCase()) {
             const emailInUse = await User.findByEmail(email);
@@ -116,18 +141,25 @@ exports.updateUser = async (req, res) => {
 
         let hashedPassword = null;
         if (password && password.trim()) {
-            if (password.length < 6) {
-                return res.status(400).json({ success: false, message: 'New password must be at least 6 characters long' });
+            const passwordError = checkNewPassword(password);
+            if (passwordError) {
+                return res.status(400).json({ success: false, message: passwordError });
             }
             hashedPassword = await bcrypt.hash(password, 10);
         }
+
+        // Role, status or password changes end the user's existing sessions.
+        const revokeSessions = Boolean(hashedPassword)
+            || normalizeRole(newRole) !== normalizeRole(existing.role)
+            || Number(activeState) !== Number(existing.is_active);
 
         const updatedUser = await User.update(targetId, {
             name: (name || existing.name).trim(),
             email: (email || existing.email).trim().toLowerCase(),
             password: hashedPassword,
             role: newRole,
-            is_active: activeState
+            is_active: activeState,
+            revokeSessions
         });
 
         res.json({

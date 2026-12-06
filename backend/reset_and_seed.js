@@ -2,6 +2,7 @@
  * Full database reset and realistic seed.
  * Clears ALL production data, keeps admin user and settings.
  */
+require('./scripts/localOnlyGuard')('reset_and_seed.js');
 const db = require('./config/db');
 
 async function run() {

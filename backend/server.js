@@ -4,24 +4,47 @@ const dotenv = require('dotenv');
 const fs = require('fs');
 const path = require('path');
 const db = require('./config/db');
+const runtime = require('./config/runtime');
+const { securityHeaders } = require('./middleware/securityHeaders');
+const { inputGuard } = require('./middleware/inputGuard');
 const marketTrendService = require('./services/marketTrendService');
 
 dotenv.config();
 
 const app = express();
 
+// Behind Vercel's proxy: use the client address from X-Forwarded-For
+// (needed for per-IP login throttling).
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+// ✅ SECURITY HEADERS
+app.use(securityHeaders);
+
 // ✅ CORS CONFIG
-app.use(cors({
-    origin: true, // Allow all origins for portable version
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+// The frontend is served from the same origin, so no CORS is needed by default.
+// Other origins can be allowed explicitly: CORS_ORIGINS=https://a.example,https://b.example
+// Tokens travel in the Authorization header, so credentials (cookies) are not allowed.
+const corsOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+if (corsOrigins.length > 0) {
+    app.use(cors({
+        origin: corsOrigins,
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Authorization'],
+        credentials: false
+    }));
+}
 
-    allowedHeaders: ['Content-Type', 'Authorization'],
-    credentials: true
-}));
+// ✅ BODY PARSER WITH LIMITS (largest real request is a few KB)
+const BODY_LIMIT = process.env.BODY_LIMIT || '100kb';
+app.use(express.json({ limit: BODY_LIMIT }));
+app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));
 
-// ✅ BODY PARSER WITH LIMITS
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// ✅ REJECT HTML MARKUP IN STORED TEXT (all write requests)
+app.use(inputGuard);
 
 // ✅ SERVE STATIC FILES (FRONTEND)
 const staticRoot = path.join(__dirname, '../frontend');
@@ -86,10 +109,14 @@ app.use((err, req, res, next) => {
             message: 'Malformed JSON payload'
         });
     }
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({ success: false, message: 'Request is too large' });
+    }
     const statusCode = err.status || err.statusCode || 500;
+    // Internal error details are logged above, never sent to the client.
     res.status(statusCode).json({
         success: false,
-        message: err.message || 'Internal Server Error'
+        message: statusCode >= 500 ? 'Internal Server Error' : (err.message || 'Request failed')
     });
 });
 
@@ -234,25 +261,13 @@ function ensureSchema() {
             console.log('✅ Added is_active column to users table');
         }
 
-        // Ensure standard role seed users exist
-        const bcrypt = require('bcryptjs');
-        const defaultUsers = [
-            ['Admin User', 'admin@pyrolysis.com', 'admin123', 'Admin'],
-            ['Plant Operator', 'employee@pyrolysis.com', 'employee123', 'Production Employee'],
-            ['Senior Accountant', 'accountant@pyrolysis.com', 'accountant123', 'Accountant'],
-            ['Key Buyer', 'buyer@pyrolysis.com', 'buyer123', 'Buyer']
-        ];
+        // Phase 1 security schema again, in case the users table was rebuilt above.
+        runtime.ensureSqliteSecuritySchema(rawDb);
 
-        for (const [name, email, pass, role] of defaultUsers) {
-            const existingU = rawDb.prepare("SELECT id, role FROM users WHERE LOWER(TRIM(email)) = ?").get(email.toLowerCase());
-            if (!existingU) {
-                const hashed = bcrypt.hashSync(pass, 10);
-                rawDb.prepare("INSERT INTO users (name, email, password, role, is_active) VALUES (?, ?, ?, ?, 1)").run(name, email, hashed, role);
-                console.log(`✅ Created default ${role} account (${email} / ${pass})`);
-            } else if (existingU.role !== role) {
-                rawDb.prepare("UPDATE users SET role = ?, is_active = 1 WHERE id = ?").run(role, existingU.id);
-            }
-        }
+        // Demo accounts: only with SEED_DEMO_USERS=true, never in production.
+        // Existing accounts are never reactivated or given a different role
+        // (previously every restart did both, undoing any deactivation).
+        runtime.seedDemoUsersSqlite(rawDb);
 
 
 

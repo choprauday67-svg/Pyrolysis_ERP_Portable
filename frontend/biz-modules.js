@@ -3,13 +3,37 @@
    ────────────────────────────────────────────────────────────────── */
 
 /**
+ * Escape any value before inserting it into HTML (text or attribute).
+ * Use for every value that came from the server, the user or localStorage.
+ */
+const escapeHtml = (value) => String(value === null || value === undefined ? '' : value)
+  .replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
+window.escapeHtml = escapeHtml;
+window.bizHelpers = Object.assign(window.bizHelpers || {}, { escapeHtml });
+
+/**
+ * Called when the server rejects the session (expired, revoked, deactivated).
+ * Clears the stored login and returns to the sign-in page.
+ */
+const handleSessionExpired = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('authToken');
+  localStorage.removeItem('user');
+  if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+    window.location.replace('/');
+  } else {
+    window.location.reload();
+  }
+};
+window.handleSessionExpired = handleSessionExpired;
+
+/**
  * Generic API request helper compatible with backend JSON response.
  */
 const apiRequest = async (path, options = {}) => {
   const token = localStorage.getItem('token');
   const config = {
     headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
     ...options
   };
   if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -35,6 +59,10 @@ const apiRequest = async (path, options = {}) => {
   let payload = {};
   try { payload = await response.json(); } catch (_) {}
   if (!response.ok) {
+    const isAuthCall = /\/(login|register)$/.test(path);
+    if (response.status === 401 && token && !isAuthCall) {
+      handleSessionExpired();
+    }
     throw new Error(payload.message || `HTTP ${response.status}`);
   }
   return payload;
@@ -57,7 +85,7 @@ const createFlash = (message, type = 'success') => {
   const icon = type === 'error' ? '❌' : '✅';
   const div = document.createElement('div');
   div.className = `flash ${type}`;
-  div.innerHTML = `<span>${icon}</span><span>${message}</span>`;
+  div.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
   container.prepend(div);
   setTimeout(() => div.remove(), 5000);
 };
@@ -282,7 +310,7 @@ const buildNav = () => {
     if (nav) {
       nav.innerHTML = `
         <span style="margin-left:auto;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;${badgeStyle}">
-          ${displayName} <span style="opacity:0.75;font-weight:400;">(${role})</span>
+          ${escapeHtml(displayName)} <span style="opacity:0.75;font-weight:400;">(${escapeHtml(role)})</span>
         </span>
         <button onclick="localStorage.removeItem('token');localStorage.removeItem('user');window.location.href='/';" style="margin-left:6px;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:600;background:rgba(255,255,255,0.08);color:var(--text-dim);border:1px solid var(--border);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;">Sign Out</button>
       `;
@@ -412,7 +440,7 @@ const openPricingModal = async () => {
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
               <span style="color:#fbbf24;font-weight:700;font-size:0.9rem;">₹</span>
-              <input type="number" id="pm-oil" value="${oilRate}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="pm-oil" value="${escapeHtml(oilRate)}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">/ L</span>
             </div>
           </div>
@@ -428,7 +456,7 @@ const openPricingModal = async () => {
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
               <span style="color:#fbbf24;font-weight:700;font-size:0.9rem;">₹</span>
-              <input type="number" id="pm-carbon" value="${carbonRate}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="pm-carbon" value="${escapeHtml(carbonRate)}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">/ kg</span>
             </div>
           </div>
@@ -444,7 +472,7 @@ const openPricingModal = async () => {
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
               <span style="color:#fbbf24;font-weight:700;font-size:0.9rem;">₹</span>
-              <input type="number" id="pm-steel" value="${steelRate}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="pm-steel" value="${escapeHtml(steelRate)}" step="0.5" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">/ kg</span>
             </div>
           </div>
@@ -541,7 +569,7 @@ const openSettingsModal = async () => {
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="set-tyre-limit" value="${settings.TYRE_LIMIT || 1000}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="set-tyre-limit" value="${escapeHtml(settings.TYRE_LIMIT || 1000)}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">kg</span>
             </div>
           </div>
@@ -555,7 +583,7 @@ const openSettingsModal = async () => {
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="set-oil-limit" value="${settings.OIL_LIMIT || 500}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="set-oil-limit" value="${escapeHtml(settings.OIL_LIMIT || 500)}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">L</span>
             </div>
           </div>
@@ -569,7 +597,7 @@ const openSettingsModal = async () => {
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="set-carbon-limit" value="${settings.CARBON_LIMIT || 500}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
+              <input type="number" id="set-carbon-limit" value="${escapeHtml(settings.CARBON_LIMIT || 500)}" min="1" required style="width:90px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fff;font-size:0.9rem;font-weight:700;text-align:right;margin:0;">
               <span style="color:#94a3b8;font-size:0.8rem;">kg</span>
             </div>
           </div>
@@ -638,6 +666,7 @@ const downloadAuthenticatedFile = async (url, defaultFilename = 'download') => {
   const response = await fetch(url, { headers });
   
   if (!response.ok) {
+    if (response.status === 401 && token) handleSessionExpired();
     let errMsg = `HTTP ${response.status}`;
     try {
       const errData = await response.json();

@@ -38,26 +38,29 @@ exports.create = async ({ name, email, password, role = 'Buyer', is_active = 1 }
     return result.insertId;
 };
 
-// Update user details
-exports.update = async (id, { name, email, password, role, is_active }) => {
+// Update user details.
+// revokeSessions: increments token_version so every token issued before this
+// change is rejected by protect() (used for role, status and password changes).
+exports.update = async (id, { name, email, password, role, is_active, revokeSessions = false }) => {
+    const bump = revokeSessions ? 1 : 0;
     if (password) {
         await db.execute(
-            'UPDATE users SET name = ?, email = ?, password = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            [name, email, password, role, is_active ? 1 : 0, id]
+            'UPDATE users SET name = ?, email = ?, password = ?, role = ?, is_active = ?, token_version = COALESCE(token_version, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [name, email, password, role, is_active ? 1 : 0, bump, id]
         );
     } else {
         await db.execute(
-            'UPDATE users SET name = ?, email = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            [name, email, role, is_active ? 1 : 0, id]
+            'UPDATE users SET name = ?, email = ?, role = ?, is_active = ?, token_version = COALESCE(token_version, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [name, email, role, is_active ? 1 : 0, bump, id]
         );
     }
     return exports.getById(id);
 };
 
-// Set active status
+// Set active status. Any status change ends the user's existing sessions.
 exports.setStatus = async (id, is_active) => {
     await db.execute(
-        'UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        'UPDATE users SET is_active = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         [is_active ? 1 : 0, id]
     );
     return exports.getById(id);

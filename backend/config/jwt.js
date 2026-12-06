@@ -14,9 +14,7 @@ const KNOWN_PUBLIC_VALUES = new Set([
   'your_long_secure_random_jwt_secret_key_here',
 ]);
 
-function isProductionRuntime() {
-  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
-}
+const { isProductionRuntime } = require('./runtime');
 
 function resolveSecret() {
   const secret = (process.env.JWT_SECRET || '').trim();
