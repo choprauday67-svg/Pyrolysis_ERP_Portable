@@ -2,8 +2,11 @@
 
 Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
 `expenses`, `rates`, `settings` (step 2); `inventory`, `sales`, `batches`
-(also mounted as `production`) (step 3). Every other module still runs in
-Express.
+(also mounted as `production`) (step 3); `users` and `auth` — sign-in,
+registration and `me` on `/api/auth/*`, `/api/login`, `/api/register`,
+`/api/me` and the bare `POST /login`, `POST /register` (step 4). FastAPI is
+now the only token issuer; Node still verifies tokens (`middleware/auth.js`)
+for the modules it serves. Every other module still runs in Express.
 
 ## Goal and rules
 
@@ -63,9 +66,15 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    `stock`-locked transaction and moves with bookings (step 6). The
    `/api/inventory` and `/api/sales` handlers never took the `stock` lock in
    Express either, so nothing changes there.
-4. users, then auth (bcrypt hashes are compatible with Python `bcrypt`;
-   `auth_attempts` throttling and token issuing are ported together; FastAPI
-   then becomes the token issuer).
+4. **done (step 4):** users, then auth. `app/security.py` (bcrypt cost 10,
+   `$2b$`, input cut to the first 72 UTF-8 bytes exactly as bcryptjs does;
+   HS256 tokens with the same claims and order `id, role, tv, iat, exp` and
+   the same `JWT_EXPIRES_IN` parsing as `jsonwebtoken`/`ms`),
+   `app/throttle.py` (`auth_attempts`, same keys, windows and limits),
+   `app/validation.py` (port of `utils/validation.js`). Hashes and tokens
+   verified in both directions between the services. Node keeps
+   `middleware/auth.js`, `config/jwt.js`, `utils/validation.js` (bookings,
+   invoices, `create_admin`) and `bcryptjs` (`create_admin`, demo seeding).
 5. invoices (Decimal port of `utils/money.js` and `utils/gst.js`, invoice
    numbering, issue/cancel rules) — the PDF service moves with it or stays a
    Node dependency until the reports step.
@@ -91,6 +100,14 @@ browser ──/api/customers──▶ (local) Express proxy ──▶ FastAPI :8
   `FASTAPI_PREFIXES`) to `FASTAPI_URL` (default `http://127.0.0.1:8000`) as
   raw streams, before the body parsers. If FastAPI is down the proxy answers
   `502 {"success":false,"message":"API service unavailable"}`.
+  Besides the prefixes it forwards the single paths `/api/login`,
+  `/api/register`, `/api/me` (any method) and bare `/login`, `/register`
+  (POST only — `GET /login` stays the frontend page), case-insensitive and
+  ignoring a trailing slash, as Express matched them. It sets
+  `X-Forwarded-For` to Express's `req.ip` (`trust proxy` = 1), so per-IP
+  sign-in throttling counts the same address as before. On Vercel the bare
+  `/login` and `/register` are not rewritten (they were frontend pages there
+  already).
 - **Vercel:** `vercel.json` rewrites the migrated prefixes to the Python
   function `api/pyapi.py` (placed before the catch-all `/api/(.*)` rule).
   Python dependencies come from the root `requirements.txt`. **Not yet
@@ -189,7 +206,13 @@ for byte, for every GET and every error case that stops before SQL writes.
 3. 401 (no/invalid token), 403 (wrong role), 400 (validation, input guard),
    404, against FastAPI directly and through the Express proxy.
 4. Writes are **not** exercised against staging (no data changes); write paths
-   are checked only for validation responses that fail before SQL. The full
+   are checked only for validation responses that fail before SQL. From step
+   4 on, write paths are also compared on a **stub database**: the old
+   controllers and the FastAPI routers run the same scripted scenarios (DB
+   answers, errors such as `23503`, `Math.random`/`random.random` fixed) and
+   must produce the same responses, headers and the same SQL with the same
+   parameters (timestamps compared as offsets, bcrypt hashes verified rather
+   than compared, tokens decoded). The full
    functional test run happens in the final audit, against a fresh Neon branch.
 
 ## Running locally

@@ -6,7 +6,9 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
 
 - **Migrated:** `/api/customers` (step 1); `/api/suppliers`, `/api/expenses`,
   `/api/rates`, `/api/settings` (step 2); `/api/inventory`, `/api/sales`,
-  `/api/batches` and `/api/production` (step 3). Same URLs, status codes,
+  `/api/batches` and `/api/production` (step 3); `/api/users`, `/api/auth/*`,
+  `/api/login`, `/api/register`, `/api/me`, `POST /login`, `POST /register`
+  (step 4). Same URLs, status codes,
   messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
   byte-identical to the removed Express controllers for every GET and every
   error case; batch warnings and completion rules identical to the JS
@@ -48,8 +50,32 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   in one transaction instead of separate statements. The responses are the
   same.
 - New Python dependency `tzdata` (time zones for `Asia/Kolkata` on Windows).
+- Step 4 (users and auth):
+  - **Sign-in, registration and every user change now need FastAPI**: with
+    it down nobody can sign in (502). Existing tokens keep working on the
+    Node routes, which still verify them.
+  - FastAPI issues all tokens; both services must keep the same
+    `JWT_SECRET` and `JWT_EXPIRES_IN`.
+  - Checked: 57 stubbed-database scenarios (login, throttling, register,
+    me, user create/update/status/delete, session revocation by
+    `token_version`) identical to the removed controllers, including the SQL
+    sent; read-only GETs (`/api/users`, `/api/users/:id`, `/api/me`, 401
+    stale session, 403 non-admin) identical on `staging-phase0`; Python and
+    Node tokens and bcrypt hashes accepted by each other.
+  - New Python dependency `bcrypt` (5.x refuses passwords over 72 bytes, so
+    the code passes the first 72 bytes, as bcryptjs uses them).
+  - Unchanged on purpose: `PUT /api/users/:id` with a non-string password or
+    no body is a 500 (`Server error while updating user`); a non-numeric user
+    id is a 500 on `GET` (`Unable to fetch user`); `POST /api/users` checks a
+    duplicate email case-sensitively (registration does not); a user with a
+    `NULL` password hash gets a 500 at sign-in.
+  - Small internal difference: user update, status change and delete (check,
+    write, read-back) now run in one transaction.
+  - Lower-casing emails uses Python's `str.lower()`; it differs from JS
+    `toLowerCase()` only for a few rare Unicode letters (e.g. `İ`), which
+    `isValidEmail`-style addresses don't normally contain.
 - Write paths of the migrated modules (create/update/delete, settings and
-  rates saves) were not executed against staging (no data changes); they
+  rates saves, sign-in and registration) were not executed against staging (no data changes); they
   are part of the final audit on a fresh Neon branch.
 
 ## Phase 4: PostgreSQL only

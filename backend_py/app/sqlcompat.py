@@ -67,3 +67,8 @@ class JsError(Exception):
 
 def error_text(err: BaseException) -> str:
     return str(err) if isinstance(err, JsError) else db_error_message(err)
+
+
+def sqlstate(err: BaseException) -> str | None:
+    """PostgreSQL error code (node-pg's err.code), e.g. '23503' for a foreign-key violation."""
+    return getattr(getattr(err, "orig", None), "sqlstate", None) or getattr(err, "sqlstate", None)

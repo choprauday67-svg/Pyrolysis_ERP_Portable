@@ -20,7 +20,7 @@ from sqlalchemy import text
 from .config import get_settings
 from .db import connection
 from .errors import ApiError
-from .jsonutil import pg_param
+from .jsonutil import js_string, js_trim, js_truthy, pg_param
 
 log = logging.getLogger("pyrolysis.auth")
 
@@ -28,9 +28,9 @@ ADMIN = "Admin"
 
 
 def normalize_role(role: Any) -> Any:
-    if not role:
+    if not js_truthy(role):
         return "Buyer"
-    r = str(role).strip().lower()
+    r = js_trim(js_string(role)).lower()
     if r == "admin":
         return "Admin"
     if r in ("production employee", "production_employee", "employee", "worker"):

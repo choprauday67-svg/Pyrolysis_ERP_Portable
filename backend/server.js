@@ -57,23 +57,19 @@ const staticRoot = path.join(__dirname, '../frontend');
 console.log('🔧 Static root set to:', staticRoot, 'exists:', fs.existsSync(staticRoot));
 
 // ✅ API ROUTES (must be registered before static and fallback)
-const authRoutes = require('./routes/authRoutes');
-const { registerUser, loginUser } = require('./controllers/authController');
 
-app.use('/api/auth', authRoutes);
-app.use('/api', authRoutes);
-app.post('/register', registerUser);
-app.post('/login', loginUser);
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/bookings', require('./routes/bookingRoutes'));
 app.use('/api/market-trends', require('./routes/commodityTrendRoutes'));
 // Served by FastAPI (backend_py/app/routers/): /api/customers, /api/suppliers,
 // /api/expenses, /api/rates, /api/settings, /api/inventory, /api/sales,
-// /api/batches, /api/production — see middleware/fastapiProxy.js.
+// /api/batches, /api/production, /api/users, and sign-in/registration
+// (/api/auth/*, /api/login, /api/register, /api/me, POST /login, POST /register)
+// — see middleware/fastapiProxy.js. Node still verifies tokens for its own
+// routes (middleware/auth.js) but no longer issues them.
 app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
-app.use('/api/users', require('./routes/userRoutes'));
 
 // ✅ HEALTH CHECK
 

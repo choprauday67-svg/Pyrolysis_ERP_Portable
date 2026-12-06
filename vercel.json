@@ -74,6 +74,34 @@
       "destination": "/api/pyapi"
     },
     {
+      "source": "/api/users",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/users/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/auth",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/auth/(.*)",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/login",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/register",
+      "destination": "/api/pyapi"
+    },
+    {
+      "source": "/api/me",
+      "destination": "/api/pyapi"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.js"
     },

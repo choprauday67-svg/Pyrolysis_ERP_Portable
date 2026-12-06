@@ -23,15 +23,26 @@ const FASTAPI_PREFIXES = [
   '/api/sales',
   '/api/batches',
   '/api/production',
+  '/api/users',
+  '/api/auth',
 ];
+
+// Single paths (the auth router's /api mount) and the bare sign-in aliases.
+// Bare /login and /register are forwarded for POST only: GET /login is the
+// frontend page (SPA fallback).
+const FASTAPI_PATHS = ['/api/login', '/api/register', '/api/me'];
+const FASTAPI_POST_PATHS = ['/login', '/register'];
 
 const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'te', 'trailer', 'upgrade',
 ]);
 
-function isMigratedPath(path) {
+function isMigratedPath(path, method = 'GET') {
   const p = String(path || '').toLowerCase(); // Express routes are case-insensitive
+  const bare = p.length > 1 ? p.replace(/\/+$/, '') : p; // and ignore a trailing slash
+  if (FASTAPI_PATHS.includes(bare)) return true;
+  if (method === 'POST' && FASTAPI_POST_PATHS.includes(bare)) return true;
   return FASTAPI_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/'));
 }
 
@@ -41,18 +52,17 @@ function createFastApiProxy(options = {}) {
   const timeoutMs = Number(options.timeoutMs || process.env.FASTAPI_TIMEOUT_MS || 30000);
 
   return function fastapiProxy(req, res, next) {
-    if (!isMigratedPath(req.path)) return next();
+    if (!isMigratedPath(req.path, req.method)) return next();
 
     const headers = {};
     for (const [name, value] of Object.entries(req.headers)) {
       if (!HOP_BY_HOP.has(name)) headers[name] = value;
     }
-    const clientIp = req.socket && req.socket.remoteAddress;
-    if (clientIp) {
-      headers['x-forwarded-for'] = req.headers['x-forwarded-for']
-        ? `${req.headers['x-forwarded-for']}, ${clientIp}`
-        : clientIp;
-    }
+    // The client address as Express sees it (req.ip, `trust proxy` = 1), so
+    // FastAPI's per-IP sign-in throttling uses the same address as before.
+    const clientIp = req.ip || (req.socket && req.socket.remoteAddress);
+    if (clientIp) headers['x-forwarded-for'] = clientIp;
+    else delete headers['x-forwarded-for'];
     headers['x-forwarded-proto'] = req.protocol;
     if (req.headers.host) headers['x-forwarded-host'] = req.headers.host;
     headers.host = target.host;
@@ -91,4 +101,4 @@ function createFastApiProxy(options = {}) {
   };
 }
 
-module.exports = { createFastApiProxy, isMigratedPath, FASTAPI_PREFIXES };
+module.exports = { createFastApiProxy, isMigratedPath, FASTAPI_PREFIXES, FASTAPI_PATHS, FASTAPI_POST_PATHS };

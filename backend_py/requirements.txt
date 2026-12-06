@@ -10,3 +10,5 @@ python-dotenv==1.2.4
 uvicorn==0.55.0
 # IANA time zones for zoneinfo (Windows has no system database)
 tzdata==2025.3
+# Password hashes (compatible with bcryptjs $2a$/$2b$, 72-byte rule handled in app/security.py)
+bcrypt==5.0.0

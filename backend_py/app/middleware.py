@@ -34,7 +34,13 @@ MIGRATED_PREFIXES = (
     "/api/sales",
     "/api/batches",
     "/api/production",
+    "/api/users",
+    "/api/auth",
 )
+# Single paths served by FastAPI (any method): the /api mount of the auth
+# router, and the bare POST /login and /register aliases.
+MIGRATED_PATHS = ("/api/login", "/api/register", "/api/me", "/login", "/register")
+LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "bulk", "status"}
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",
@@ -62,13 +68,17 @@ STATIC_HEADERS = {
 def normalise_path(path: str) -> str:
     """Express routes ignore case and a trailing slash; Starlette's don't."""
     lower = path.lower()
+    if lower.rstrip("/") in MIGRATED_PATHS:
+        return lower.rstrip("/")
     for prefix in MIGRATED_PREFIXES:
         if lower == prefix or lower.startswith(prefix + "/"):
             path = prefix + path[len(prefix):]
             break
     if len(path) > 1 and path.endswith("/"):
         path = path.rstrip("/") or "/"
-    return path
+    # Literal route segments match in any case, as in Express; ids keep their
+    # case (it shows up in database error messages).
+    return "/".join(seg.lower() if seg.lower() in LITERAL_SEGMENTS else seg for seg in path.split("/"))
 
 
 class SecurityMiddleware:
