@@ -37,10 +37,14 @@ No accounts with default passwords are created. Create the first administrator
 from the `backend_py` folder (choose your own password, at least 10 characters):
 
 ```
+set TARGET_DATABASE_URL=postgresql://...the database to change...
 set ADMIN_EMAIL=you@example.com
 set ADMIN_PASSWORD=your-own-strong-password
-.venv\Scripts\python scripts\create_admin.py
+.venv\Scripts\python scripts\create_admin.py --url-env TARGET_DATABASE_URL --expect-host <its host or Neon endpoint id>
 ```
+
+The script never picks the database from `DATABASE_URL` or `backend/.env`: it
+refuses to connect unless the URL's host matches `--expect-host`.
 
 For local development only, demo accounts can be created by setting
 `SEED_DEMO_USERS=true` in `backend/.env` (use a development database). They

@@ -14,7 +14,7 @@ From `backend_py/` (reads `backend/.env`, then the environment; needs `DATABASE_
 python -m venv .venv && .venv\Scripts\pip install -r requirements-dev.txt
 .venv\Scripts\python -m uvicorn app.main:app --port 5000 --no-server-header   # API + frontend on :5000 (start.bat does this)
 .venv\Scripts\python scripts/apply_schema.py      # apply backend/schema.pg.sql (new, empty database only)
-ADMIN_EMAIL=… ADMIN_PASSWORD=… .venv\Scripts\python scripts/create_admin.py   # create/promote an admin
+ADMIN_EMAIL=… ADMIN_PASSWORD=… .venv\Scripts\python scripts/create_admin.py --url-env TARGET_DATABASE_URL --expect-host ep-…   # create/promote an admin; refuses any host but the one named
 .venv\Scripts\python scripts/migration_status.py --label staging --url-env STAGING_DATABASE_URL   # read-only: which of migrations 001–005 a database has (explicit URL only)
 ```
 
