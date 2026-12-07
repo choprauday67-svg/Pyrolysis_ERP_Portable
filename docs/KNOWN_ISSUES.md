@@ -480,6 +480,33 @@ the FastAPI app or the guarded fake database.**
   `process`, `ship`, `complete`, `reject`, `cancel`); others show
   "Moved to <status>".
 
+### Release step 1: commit + staging migrations (2026-12-07)
+
+- **Commit:** `5c50b15` on `phase-1-security` ("Phase 6: order lifecycle,
+  Admin-set payment details, real documents in the mock"; 21 files). Not
+  pushed. Earlier Phase 6 commits: `094638c`, `9cc4f71`, `5e86bd6`.
+- **Migration review:** 004 (new `rate_history` table + index, seeded with one
+  row per `live_rates` row) and 005 (four nullable `zoho_*` columns + a partial
+  unique index) are additive and idempotent; no existing row is changed or
+  dropped. The unique index is not built `CONCURRENTLY` (brief write lock on
+  `invoices`; fine at this size).
+- **Applied to staging only:** Neon project `super-mud-82811246`, branch
+  `staging-phase0` (`br-lively-snow-aevtnuco`, non-default, child of
+  production), database `neondb`, each migration in its own transaction via
+  the Neon tools with the branch id given explicitly. **Production
+  (`br-solitary-dust-aecmal5c`, the project default) was not touched.**
+- **Before / after on staging:** `rate_history` absent → present, 3 rows (3
+  live rates, none with a null `updated_at`); Zoho columns 0 → 4
+  (`invoices.zoho_invoice_id`, `zoho_contact_id`, `zoho_status`,
+  `customers.zoho_contact_id`), 0 invoices linked; indexes
+  `idx_rate_history_product_time`, `idx_invoices_zoho_id` present. Unchanged:
+  87 invoices, bookings 138–148 (11 rows), 66 `booking_events`.
+- **Remaining before deploying:** no `BANK_*`/`UPI_ID` settings on staging (0
+  rows), so buyers will see the "not set up" warning until the Admin saves
+  them; the Phase 6 API has not run against staging yet (Vercel preview is the
+  next step); production still needs a Neon backup branch, then 004 and 005,
+  before the production deploy. No `alembic_version` was created.
+
 ### Payment (bank) details (2026-12-07)
 
 The plant's beneficiary name, bank, account number, IFSC, branch and UPI ID
