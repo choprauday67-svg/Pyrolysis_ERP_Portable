@@ -41,6 +41,39 @@ deploy. All five are additive and idempotent. Notes:
 - 001 adds `token_version NOT NULL DEFAULT 0`; the old code is unaffected.
 - No `alembic_version` table anywhere; Alembic stays unstamped.
 
+**Checking a database: `backend_py/scripts/migration_status.py`** (read-only;
+added 2026-12-07; not run against production). It reports each
+of 001–005 as APPLIED / PARTIAL / MISSING with the missing objects, whether
+`alembic_version` exists, and whether `invoice_sequences` is behind the
+invoice numbers already issued (the 003 cutover risk). It needs an explicit
+database: it never reads `DATABASE_URL` or `backend/.env` on its own. It runs
+only catalog `SELECT`s in a `READ ONLY` transaction that is rolled back, and
+prints host and database name, never credentials. Exit 0 = all present,
+1 = something missing, partial or behind, 2 = bad arguments or a
+connection/query error. From `backend_py/`, with the URL in an environment
+variable (so it stays out of shell history):
+
+```powershell
+$env:STAGING_DATABASE_URL = "<staging-phase0 connection string>"
+.venv\Scripts\python scripts\migration_status.py --label staging --url-env STAGING_DATABASE_URL
+Remove-Item Env:STAGING_DATABASE_URL
+```
+
+Use a separate variable and `--label production` for production (only with
+approval for a read-only production check). Checked without a database
+(argument errors, connection errors with credentials redacted, report logic on
+a fake catalog) and on staging:
+
+- **`staging-phase0` result (2026-12-07):** the script's own queries (generated
+  from its `CHECKS`) ran through the Neon tools in one `READ ONLY` transaction
+  on `br-lively-snow-aevtnuco` / `neondb` (PostgreSQL 18.7), and its
+  `report()` read the results: 001 4/4, 002 2/2, 003 17/17, 004 2/2, 005 5/5
+  APPLIED; `alembic_version` absent; `invoice_sequences` in step (INV202606 1,
+  INV202609 7, INV202610 1, INV202612 68, each equal to the highest number
+  issued). Exit 0. Matches the migration records above. The script's own
+  connection code (psycopg, TLS, read-only session) has not run against Neon
+  yet: that needs the connection string in an environment variable.
+
 ### Preview blockers (before a Vercel preview is trusted)
 
 1. Vercel project settings not reviewed: framework preset/output directory

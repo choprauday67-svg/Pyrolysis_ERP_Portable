@@ -15,6 +15,7 @@ python -m venv .venv && .venv\Scripts\pip install -r requirements-dev.txt
 .venv\Scripts\python -m uvicorn app.main:app --port 5000 --no-server-header   # API + frontend on :5000 (start.bat does this)
 .venv\Scripts\python scripts/apply_schema.py      # apply backend/schema.pg.sql (new, empty database only)
 ADMIN_EMAIL=… ADMIN_PASSWORD=… .venv\Scripts\python scripts/create_admin.py   # create/promote an admin
+.venv\Scripts\python scripts/migration_status.py --label staging --url-env STAGING_DATABASE_URL   # read-only: which of migrations 001–005 a database has (explicit URL only)
 ```
 
 There is no automated test suite and no lint/build step (the Node suites went with Express). Checks are done with FastAPI's `TestClient` (httpx, a runtime dependency since the Zoho client) against a **guarded fake database** — a harness must never be able to reach a real database (target guard: `DATABASE_URL` replaced by a blocked URL, `create_engine`/`get_engine` raising; see `docs/FASTAPI_MIGRATION.md`, checks item 5). Demo accounts (`admin@`, `accountant@`, `buyer@pyrolysis.com`, passwords `<role>123`) are created at startup only with `SEED_DEMO_USERS=true` outside production. Never point tests or test data at the production branch.
