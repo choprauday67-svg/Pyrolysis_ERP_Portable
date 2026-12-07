@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { BarChart3, ChevronDown, Factory, FileText, Home, IndianRupee, LayoutDashboard, LogOut, Package, PieChart, Users, UsersRound } from "lucide-react";
+import { BarChart3, ChevronDown, Factory, FileText, Home, IndianRupee, LayoutDashboard, LogOut, Package, PieChart, Settings, ShoppingCart, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Wordmark } from "@/components/brand";
@@ -7,7 +7,9 @@ import { AnalyticsView } from "@/components/dashboard/analytics";
 import { CustomersView } from "@/components/dashboard/customers";
 import { InvoicesView } from "@/components/dashboard/invoices";
 import { ConfirmProvider, ToastProvider } from "@/components/dashboard/kit";
+import { PlaceOrderView } from "@/components/dashboard/place-order";
 import { RatesView } from "@/components/dashboard/rates";
+import { SettingsView } from "@/components/dashboard/settings";
 import { PlantLog, ReportsView } from "@/components/dashboard/reports";
 import { UsersView } from "@/components/dashboard/users";
 import { BuyerHome, OrdersView, OverviewView, ProductionView } from "@/components/dashboard/views";
@@ -53,11 +55,17 @@ function navFor(role: Role): NavItem[] {
         { to: "/dashboard/analytics", label: "Analytics", icon: PieChart, element: <AnalyticsView />, more: true },
         { to: "/dashboard/customers", label: "Customers", icon: UsersRound, element: <CustomersView />, more: true },
         { to: "/dashboard/rates", label: "Rates", icon: IndianRupee, element: <RatesView />, more: true },
-        ...(role === "Admin" ? [{ to: "/dashboard/users", label: "Users", icon: Users, element: <UsersView />, more: true }] : []),
+        ...(role === "Admin"
+          ? [
+              { to: "/dashboard/users", label: "Users", icon: Users, element: <UsersView />, more: true },
+              { to: "/dashboard/settings", label: "Settings", icon: Settings, element: <SettingsView />, more: true },
+            ]
+          : []),
       ];
     default:
       return [
         { to: "/dashboard", label: "Home", icon: Home, element: <BuyerHome /> },
+        { to: "/dashboard/new-order", label: "Place order", icon: ShoppingCart, element: <PlaceOrderView /> },
         { to: "/dashboard/orders", label: "My orders", icon: Package, element: <OrdersView mine /> },
         { to: "/dashboard/rates", label: "Rates", icon: IndianRupee, element: <RatesView /> },
       ];

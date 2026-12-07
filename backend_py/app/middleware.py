@@ -51,7 +51,8 @@ LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "b
                     "pdf", "all", "my", "payment", "verify-payment", "reject-payment", "events", "accept", "reject",
                     "invoice", "stats", "production-kpis", "search", "profit", "daily-production", "export", "csv",
                     "monthly-profit", "excel", "product-revenue", "expenses", "gst-sales", "commodities", "price",
-                    "history", "histories", "valuation", "calculate", "health", "zoho-sync"}
+                    "history", "histories", "valuation", "calculate", "health", "zoho-sync",
+                    "payment-details", "bank-details"}
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",

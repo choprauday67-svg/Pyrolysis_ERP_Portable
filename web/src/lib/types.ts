@@ -131,8 +131,41 @@ export interface Booking {
   notes?: string | null;
   refund_due?: number | boolean | null;
   created_at: string;
+  updated_at?: string | null;
   customer_name?: string | null;
   customer_email?: string | null;
+  invoice_id?: number | null;
+  invoice_payment_status?: string | null;
+  payment_date?: string | null;
+  payment_verified_at?: string | null;
+  shipped_at?: string | null;
+  billing_name?: string | null;
+  billing_gstin?: string | null;
+  billing_address?: string | null;
+  billing_state?: string | null;
+  billing_state_code?: string | null;
+}
+
+/** GET /api/bookings/:id/events (Admin, Accountant). */
+export interface BookingEvent {
+  id: number;
+  booking_id: number;
+  action: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  from_payment_status?: string | null;
+  to_payment_status?: string | null;
+  actor_id?: number | null;
+  actor_name?: string | null;
+  note?: string | null;
+  created_at: string;
+}
+
+/** Answer of every order action (submit/verify/reject payment, accept, reject, status). */
+export interface BookingActionResponse {
+  success: boolean;
+  message?: string;
+  booking?: Booking;
 }
 
 export interface ListResponse<T> {
@@ -279,4 +312,23 @@ export interface ProfitAnalytics {
     invoiceTotal: number;
     variance: number;
   };
+}
+
+/** GET /api/settings/payment-details (any signed-in user): the plant's payment details only. */
+export interface PaymentDetails {
+  account_holder: string | null;
+  bank_name: string | null;
+  account_number: string | null;
+  ifsc: string | null;
+  branch: string | null;
+  upi_id: string | null;
+}
+export interface PaymentDetailsResponse {
+  success: boolean;
+  data: PaymentDetails;
+  bank_configured: boolean;
+  upi_configured: boolean;
+  /** Labels of the bank fields still missing. */
+  missing: string[];
+  message?: string;
 }

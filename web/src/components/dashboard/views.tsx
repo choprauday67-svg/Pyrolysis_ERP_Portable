@@ -17,9 +17,11 @@ import {
   Recycle,
   TrendingUp,
   Trophy,
+  ShoppingCart,
   Wallet,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { buttonVariants } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { dateShort, inr, inrCompact, pct, qty, toNum } from "@/lib/format";
 import type { Booking, DashboardStats, ListResponse, PeriodRow, ProductionKpis } from "@/lib/types";
@@ -286,7 +288,7 @@ export function OverviewView() {
           ) : orders.loading && !orders.data ? (
             <Skeleton className="h-48" />
           ) : (
-            <OrdersTable orders={orders.data?.data ?? []} showCustomer limit={6} controls={false} />
+            <OrdersTable orders={orders.data?.data ?? []} showCustomer limit={6} controls={false} onChanged={orders.reload} />
           )}
         </Card>
       </div>
@@ -298,6 +300,8 @@ export function OverviewView() {
 
 export function OrdersView({ mine }: { mine: boolean }) {
   const res = useApi<ListResponse<Booking>>(mine ? "/api/bookings/my" : "/api/bookings/all");
+  const [params] = useSearchParams();
+  const initialOpen = Number(params.get("order")) || null;
   const list = res.data?.data ?? [];
   const open = list.filter((o) => ["Pending Payment", "Pending Approval", "Accepted", "Processing"].includes(o.status)).length;
   return (
@@ -311,6 +315,14 @@ export function OrdersView({ mine }: { mine: boolean }) {
               ? "Your orders with Harit Mangal Industries"
               : "Every buyer order, newest first"
         }
+        action={
+          mine ? (
+            <Link to="/dashboard/new-order" className={buttonVariants()}>
+              <ShoppingCart aria-hidden />
+              Place an order
+            </Link>
+          ) : undefined
+        }
       />
       <Card>
         {res.error ? (
@@ -322,7 +334,7 @@ export function OrdersView({ mine }: { mine: boolean }) {
             ))}
           </div>
         ) : (
-          <OrdersTable orders={list} showCustomer={!mine} />
+          <OrdersTable orders={list} showCustomer={!mine} onChanged={res.reload} initialOpen={initialOpen} />
         )}
       </Card>
     </>
@@ -485,7 +497,7 @@ export function BuyerHome() {
           ) : orders.loading && !orders.data ? (
             <Skeleton className="h-48" />
           ) : (
-            <OrdersTable orders={list} showCustomer={false} limit={8} controls={false} />
+            <OrdersTable orders={list} showCustomer={false} limit={8} controls={false} onChanged={orders.reload} />
           )}
         </Card>
         <RatesCard i={4} />

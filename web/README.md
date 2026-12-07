@@ -78,13 +78,15 @@ figures, spring transitions) with the brand colours and real API data.
 | `/login` | public | `POST /api/auth/login`, `POST /api/auth/register` (Buyer, password ≥ 10) |
 | `/dashboard` | Admin, Accountant | `/api/dashboard/stats`, `/api/bookings/all` |
 | `/dashboard` | Buyer | `/api/bookings/my`, `/api/rates` |
-| `/dashboard/orders` | Admin, Accountant, Buyer | all orders / my orders, filter, search, detail sheet (read-only) |
+| `/dashboard/new-order` | Buyer | place an order: product from `/api/rates`, quantity, delivery, GST billing (GSTIN picks the state), price preview; `POST /api/bookings` |
+| `/dashboard/orders` | Admin, Accountant, Buyer | all orders / my orders, "Needs action" filter, search, order sheet with the actions below; `?order=ID` opens one |
 | `/dashboard/invoices` | Admin, Accountant | list, details, new invoice, issue draft, payment status, cancel with reason, PDF; delete draft: Admin |
 | `/dashboard/production` | Admin, Accountant | production KPIs; Admin also gets the plant log (batches, open batches, tyre intake, dispatch) |
 | `/dashboard/reports` | Admin, Accountant | daily production (CSV), monthly profit (Excel), GST sales (PDF), expense entry |
 | `/dashboard/analytics` | Admin, Accountant | `/api/analytics/profit`: KPIs, per-product profit, revenue share, reconciliation |
 | `/dashboard/customers` | Admin, Accountant | add, edit; delete: Admin |
 | `/dashboard/users` | Admin | add, edit, activate/deactivate, delete; retired-role accounts flagged |
+| `/dashboard/settings` | Admin | payment (bank / UPI) details used on invoices and shown to buyers; `POST /api/settings/bank-details` |
 | `/dashboard/rates` | everyone signed in | `/api/rates`, `/api/rates/history`; Admin changes a rate with `POST /api/rates` |
 
 Prices shown anywhere in the new UI are the Admin-set rates (`live_rates`), the
@@ -98,12 +100,32 @@ request. The main bar holds Overview, Orders, Invoices, Production and Reports
 page now has a screen here. Shared pieces (side sheet, confirm dialog with an
 optional reason, toasts, form fields, authenticated downloads) are in
 `src/components/dashboard/kit.tsx`. The mock serves these endpoints from
-`mock/management-mock.ts` (in memory, same role checks; exports are small
-placeholder files).
+`mock/management-mock.ts` (in memory, same role checks). Invoice PDFs, order
+invoices, the GST sales PDF and the monthly Excel are drawn by the server's own
+generators through `mock/render_document.py` (needs `../backend_py/.venv`; no
+database is touched), so downloads look exactly like production; without the
+virtualenv they are placeholder files.
 
-Not rebuilt yet: order actions (accept, reject, verify payment, status
-changes) and placing and paying for orders. Until they are, those stay in the
-classic frontend.
+### Order lifecycle (`order-sheet.tsx`, `place-order.tsx`)
+
+| Action | Who | Shown when | API |
+|---|---|---|---|
+| Place order | Buyer | — | `POST /api/bookings` |
+| Submit payment (method + UTR; the Admin-set payment details from `GET /api/settings/payment-details`, or a warning when none are set) | Buyer (own order), Admin | payment Pending / Failed, order Pending Payment / Approval | `POST /:id/payment` |
+| Verify payment | Accountant, Admin | payment Pending Verification, order not finished | `POST /:id/verify-payment` |
+| Reject payment (reason) | Accountant, Admin | same | `POST /:id/reject-payment` |
+| Accept and issue invoice | Admin | paid, Pending Approval / Payment, no invoice | `POST /:id/accept` |
+| Start processing | Admin | Accepted | `PATCH /:id/status` Processing |
+| Mark shipped (deducts stock) | Admin | Accepted / Processing, paid, invoiced | `PATCH /:id/status` Shipped |
+| Mark completed | Admin | Shipped | `PATCH /:id/status` Completed |
+| Reject / cancel order (reason) | Admin | before Shipped | `POST /:id/reject`, `PATCH /:id/status` Cancelled |
+| Order history | Accountant, Admin | always | `GET /:id/events` |
+| GST invoice PDF | buyer of the order, Accountant, Admin | order has an invoice | `GET /:id/invoice` |
+
+The buttons mirror `bookings.py`; the server decides (a 409 reloads the order).
+"Start processing" and "Cancel order" are new in the UI (the classic dashboard
+had no buttons for them; the API already allowed them). The mock serves the
+whole lifecycle from `mock/orders-mock.ts`.
 
 ## Switching over (done in code, not deployed)
 
@@ -117,9 +139,7 @@ classic frontend.
   no longer needed.
 - `start.bat` builds `web/dist` when it is missing.
 
-**Blocker before deploying:** order screens are not rebuilt (placing and
-paying for an order as a buyer; verify / reject payment, accept, reject and
-status changes as staff). The classic dashboard that had them is no longer
-served, so these flows are unavailable in the new site until they are built.
+Order screens are rebuilt (above); open points for the final audit are in
+`docs/KNOWN_ISSUES.md` ("Order screens in the new frontend").
 
 Still to do: check a Vercel preview, then remove `frontend/`.

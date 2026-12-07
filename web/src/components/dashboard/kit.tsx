@@ -156,7 +156,8 @@ export function Sheet({
                 <X aria-hidden />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-5">{children}</div>
+            {/* overflow-x-hidden: Table bleeds into the padding by sm:-mx-6 (24px) and scrolls itself when too wide. */}
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-5">{children}</div>
             {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line p-4">{footer}</div>}
           </motion.aside>
         </>

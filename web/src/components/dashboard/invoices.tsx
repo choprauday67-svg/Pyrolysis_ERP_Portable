@@ -351,11 +351,11 @@ function InvoiceSheet({ id, onClose, onChanged }: { id: number | null; onClose: 
             </div>
           </div>
 
-          <Table head={["Item", "Qty", "Rate", "GST", "Total"]} minWidth="34rem">
+          <Table head={["Item", "Qty", "Rate", "GST", "Total"]} minWidth="0">
             <tbody>
               {items.map((it) => (
                 <tr key={it.id} className="border-b border-line last:border-0">
-                  <td className={cn(td, "font-medium text-ink")}>{it.product_description}</td>
+                  <td className={cn(td, "min-w-0 break-words font-medium text-ink")}>{it.product_description}</td>
                   <td className={cn(td, "text-right tabular-nums whitespace-nowrap text-muted")}>{qty(it.quantity, "", 0)}</td>
                   <td className={cn(td, "text-right tabular-nums whitespace-nowrap text-muted")}>{inr(it.rate)}</td>
                   <td className={cn(td, "text-right tabular-nums whitespace-nowrap text-muted")}>{toNum(it.tax_percent)}%</td>

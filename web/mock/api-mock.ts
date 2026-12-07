@@ -10,7 +10,8 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { handleManagement } from "./management-mock.ts";
+import { handleManagement, pdf, renderDocument } from "./management-mock.ts";
+import { handleOrders, seedOrders } from "./orders-mock.ts";
 
 const USERS = [
   { id: 1, name: "Admin User", email: "admin@mock.test", role: "Admin" },
@@ -129,6 +130,8 @@ const bookings = Array.from({ length: 14 }, (_, i) => {
     customer_email,
   };
 });
+
+seedOrders(bookings, USERS);
 
 const stats = () => ({
   summary: {
@@ -298,6 +301,7 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/auth/me") return send(res, 200, { success: true, user });
         if (path === "/api/bookings/my") return send(res, 200, { success: true, data: bookings.filter((b) => b.user_id === user.id) });
+        if (await handleOrders(req, res, path, user, readBody, send, bookings, rates, pdf, renderDocument)) return;
         if (await handleManagement(req, res, path, url, user, readBody, send)) return;
         for (const [re, roles, body] of ROLE_ROUTES) {
           if (re.test(path)) {

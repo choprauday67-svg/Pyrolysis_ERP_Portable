@@ -6,6 +6,8 @@ getAll/get, which bookings, invoices, the dashboard and PDFs read in Node.
   POST /api/settings/limits  Admin  {tyre, oil, carbon}          all > 0, saved together
   POST /api/settings/prices  Admin  {oil, carbon, steel, energy?} all > 0, saved together
   POST /api/settings/bulk    Admin  {settings: [{setting_key, setting_value}]}  one transaction
+  GET  /api/settings/payment-details  any signed-in user  the plant's payment details only (Phase 6)
+  POST /api/settings/bank-details     Admin  {account_holder, bank_name, account_number, ifsc, branch?, upi_id?}
 Numbers are converted and written back exactly as JavaScript did
 (Number(x), then toString()).
 """
@@ -18,7 +20,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from ..auth import CurrentUser, require_admin, require_roles
+from .. import payment_details
+from ..auth import CurrentUser, get_current_user, require_admin, require_roles
 from ..db import connection, transaction
 from ..jsonutil import (UNDEFINED, api_response, error_response, js_get, js_number,
                         js_number_to_string, js_to_string_method, js_truthy)
@@ -121,3 +124,53 @@ def bulk_save(request: Request, _: CurrentUser = Depends(require_admin)):
     except Exception:
         log.exception("Settings bulk error")
         return error_response(500, "Error saving settings")
+
+
+# ── Payment (beneficiary) details, Phase 6 ──────────────────────────────────
+# Buyers need them to pay; GET /api/settings stays staff-only, so this answers
+# only the fields in app/payment_details.FIELDS, never other settings.
+
+def _settings_dict(conn) -> dict:
+    keys = [k for keys in payment_details.FIELDS.values() for k in keys]
+    rows = execute(conn, "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("
+                   + ", ".join("?" for _ in keys) + ")", keys)
+    return {r["setting_key"]: r["setting_value"] for r in rows}
+
+
+@router.get("/payment-details")
+def get_payment_details(_: CurrentUser = Depends(get_current_user)):
+    try:
+        with connection() as conn:
+            details = payment_details.from_settings(_settings_dict(conn))
+        return api_response({"success": True, **payment_details.summary(details)})
+    except Exception:
+        log.exception("Payment details fetch error")
+        return error_response(500, "Error fetching payment details")
+
+
+BANK_UPSERT = ("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) "
+               "ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()")
+
+
+@router.post("/bank-details")
+def save_bank_details(request: Request, user: CurrentUser = Depends(require_admin)):
+    try:
+        body = _body(request)
+        if not isinstance(body, dict):
+            return error_response(400, "Invalid bank details")
+        clean, error = payment_details.validate(body)
+        if error:
+            return error_response(400, error)
+        with transaction() as conn:  # all fields together
+            for field, keys in payment_details.FIELDS.items():
+                execute(conn, BANK_UPSERT, [keys[0], clean[field]])
+                for alias in keys[1:]:  # an older alias row must not show through a cleared value
+                    execute(conn, "UPDATE settings SET setting_value = ?, updated_at = NOW() WHERE setting_key = ?",
+                            [clean[field], alias])
+            details = payment_details.from_settings(_settings_dict(conn))
+        log.info("Payment details updated by user %s", user.id)
+        return api_response({"success": True, "message": "Payment details saved.",
+                             **payment_details.summary(details)})
+    except Exception:
+        log.exception("Bank details save error")
+        return error_response(500, "Error saving payment details")

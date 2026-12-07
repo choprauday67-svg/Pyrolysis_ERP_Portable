@@ -1,10 +1,9 @@
-import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, FileText, Search, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { ChevronRight, Search } from "lucide-react";
+import { useMemo, useState } from "react";
 import { dateShort, inr, qty } from "@/lib/format";
 import type { Booking } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { OrderSheet } from "./order-sheet";
 import { Empty } from "./widgets";
 
 export const orderRef = (b: Booking) => b.order_ref || `#BK-${String(b.id).padStart(4, "0")}`;
@@ -36,12 +35,22 @@ export function StatusBadge({ status }: { status: string }) {
   );
 }
 
+/** Orders waiting on staff: a payment to check, a paid order to accept, an accepted order to ship. */
+export const needsStaffAction = (o: Booking) =>
+  !["Completed", "Rejected", "Cancelled"].includes(o.status) &&
+  (o.payment_status === "Pending Verification" ||
+    (o.payment_status === "Paid" && ["Pending Approval", "Pending Payment", "Accepted", "Processing"].includes(o.status)));
+/** Orders waiting on the buyer: payment not submitted or rejected. */
+export const needsBuyerAction = (o: Booking) =>
+  ["Pending Payment", "Pending Approval"].includes(o.status) && ["Pending", "Failed"].includes(o.payment_status ?? "");
+
 const TABS = [
   { id: "all", label: "All", match: () => true },
-  { id: "open", label: "Open", match: (s: string) => ["Pending Payment", "Pending Approval", "Accepted", "Processing"].includes(s) },
-  { id: "shipped", label: "Shipped", match: (s: string) => s === "Shipped" },
-  { id: "completed", label: "Completed", match: (s: string) => s === "Completed" },
-  { id: "closed", label: "Rejected / Cancelled", match: (s: string) => s === "Rejected" || s === "Cancelled" },
+  { id: "action", label: "Needs action", match: (o: Booking, staff: boolean) => (staff ? needsStaffAction(o) : needsBuyerAction(o)) },
+  { id: "open", label: "Open", match: (o: Booking) => ["Pending Payment", "Pending Approval", "Accepted", "Processing"].includes(o.status) },
+  { id: "shipped", label: "Shipped", match: (o: Booking) => o.status === "Shipped" },
+  { id: "completed", label: "Completed", match: (o: Booking) => o.status === "Completed" },
+  { id: "closed", label: "Rejected / Cancelled", match: (o: Booking) => o.status === "Rejected" || o.status === "Cancelled" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -51,31 +60,38 @@ export function OrdersTable({
   showCustomer,
   limit,
   controls = true,
+  onChanged,
+  initialOpen = null,
 }: {
   orders: Booking[];
   showCustomer: boolean;
   limit?: number;
   controls?: boolean;
+  /** Called after an order action succeeded (or found the order changed), to reload the list. */
+  onChanged?: () => void;
+  /** Order to open on arrival (e.g. ?order=ID after placing it). */
+  initialOpen?: number | null;
 }) {
   const [tab, setTab] = useState<TabId>("all");
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState<Booking | null>(null);
+  const [openId, setOpenId] = useState<number | null>(initialOpen);
+  const open = orders.find((o) => o.id === openId) ?? null;
 
-  const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.id, orders.filter((o) => t.match(o.status)).length])), [orders]);
+  const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.id, orders.filter((o) => t.match(o, showCustomer)).length])), [orders, showCustomer]);
 
   const rows = useMemo(() => {
     const t = TABS.find((x) => x.id === tab)!;
     const needle = q.trim().toLowerCase();
     const list = orders.filter(
       (o) =>
-        t.match(o.status) &&
+        t.match(o, showCustomer) &&
         (!needle ||
           [orderRef(o), o.customer_name, o.customer_email, o.product_type, o.invoice_number, o.generated_invoice_number]
             .filter(Boolean)
             .some((v) => String(v).toLowerCase().includes(needle))),
     );
     return limit ? list.slice(0, limit) : list;
-  }, [orders, tab, q, limit]);
+  }, [orders, tab, q, limit, showCustomer]);
 
   return (
     <div>
@@ -151,7 +167,7 @@ export function OrdersTable({
                     <td className="py-3 pl-3 text-right">
                       <button
                         type="button"
-                        onClick={() => setOpen(o)}
+                        onClick={() => setOpenId(o.id)}
                         className="focus-ring inline-flex size-10 items-center justify-center rounded-full text-faint hover:bg-white hover:text-ink"
                         aria-label={`Show details of order ${orderRef(o)}`}
                       >
@@ -169,7 +185,7 @@ export function OrdersTable({
               <li key={o.id}>
                 <button
                   type="button"
-                  onClick={() => setOpen(o)}
+                  onClick={() => setOpenId(o.id)}
                   className="focus-ring w-full rounded-2xl bg-white/60 p-4 text-left hover:bg-white/80"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -187,132 +203,8 @@ export function OrdersTable({
           </ul>
         </>
       )}
-      <OrderSheet order={open} onClose={() => setOpen(null)} showCustomer={showCustomer} />
+      <OrderSheet id={openId} fallback={open} onClose={() => setOpenId(null)} showCustomer={showCustomer} onChanged={onChanged} />
     </div>
   );
 }
 
-function Row({ k, v }: { k: string; v: React.ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 py-2 text-sm">
-      <dt className="text-faint">{k}</dt>
-      <dd className="text-right font-semibold text-ink">{v}</dd>
-    </div>
-  );
-}
-
-function OrderSheet({ order, onClose, showCustomer }: { order: Booking | null; onClose: () => void; showCustomer: boolean }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!order) return;
-    const prev = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      prev?.focus();
-    };
-  }, [order, onClose]);
-
-  const invoice = order?.invoice_number || order?.generated_invoice_number;
-  // Portalled to <body>: the cards animate with transforms, which would trap the sheet's z-index under the header.
-  return createPortal(
-    <AnimatePresence>
-      {order && (
-        <>
-          <motion.div
-            key="scrim"
-            className="fixed inset-0 z-50 bg-navy-deep/40 backdrop-blur-[2px]"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.15 } }}
-            onClick={onClose}
-          />
-          <motion.aside
-            key="sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="order-sheet-title"
-            className="fixed inset-y-2 right-2 z-50 flex w-[min(28rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-[1.6rem] bg-surface shadow-pop"
-            initial={{ x: "105%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "105%", transition: { duration: 0.2, ease: [0.65, 0, 0.35, 1] } }}
-            transition={{ type: "spring", bounce: 0.12, duration: 0.5 }}
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-line p-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-faint">Order</p>
-                <h2 id="order-sheet-title" className="text-xl font-extrabold tracking-tight text-ink">{orderRef(order)}</h2>
-                <div className="mt-2"><StatusBadge status={order.status} /></div>
-              </div>
-              <button
-                ref={closeRef}
-                type="button"
-                onClick={onClose}
-                className="focus-ring grid size-11 place-items-center rounded-full text-faint hover:bg-navy/[0.06] hover:text-ink"
-                aria-label="Close order details"
-              >
-                <X aria-hidden />
-              </button>
-            </div>
-            <div className="flex-1 space-y-5 overflow-y-auto p-5">
-              <dl className="divide-y divide-line">
-                <Row k="Placed" v={dateShort(order.created_at)} />
-                {showCustomer && <Row k="Customer" v={order.customer_name || "—"} />}
-                {showCustomer && order.customer_email && <Row k="Email" v={order.customer_email} />}
-                <Row k="Product" v={order.product_type} />
-                <Row k="Quantity" v={qty(order.quantity, unitFor(order.product_type))} />
-                {order.unit_price != null && <Row k="Unit price" v={inr(order.unit_price)} />}
-              </dl>
-              <div className="rounded-2xl bg-navy/[0.04] p-4">
-                <dl className="divide-y divide-line">
-                  {order.taxable_amount != null && <Row k="Taxable value" v={inr(order.taxable_amount)} />}
-                  {order.tax_amount != null && <Row k="GST" v={inr(order.tax_amount)} />}
-                  <Row k="Grand total" v={<span className="text-base">{order.grand_total != null ? inr(order.grand_total) : "—"}</span>} />
-                </dl>
-              </div>
-              <dl className="divide-y divide-line">
-                <Row k="Payment" v={order.payment_status || "—"} />
-                {order.payment_method && <Row k="Method" v={order.payment_method} />}
-                {order.payment_reference && <Row k="Reference" v={order.payment_reference} />}
-                {order.payment_amount != null && <Row k="Amount paid" v={inr(order.payment_amount)} />}
-                {invoice && (
-                  <Row
-                    k="Invoice"
-                    v={
-                      <span className="inline-flex items-center gap-1.5">
-                        <FileText aria-hidden className="size-4 text-brand-ink" />
-                        {invoice}
-                      </span>
-                    }
-                  />
-                )}
-                {Boolean(order.refund_due) && <Row k="Refund" v={<span className="text-down">Refund due</span>} />}
-              </dl>
-              {order.rejection_reason && (
-                <div className="rounded-2xl bg-down-soft p-4 text-sm text-down">
-                  <p className="font-bold">Reason</p>
-                  <p className="mt-1">{order.rejection_reason}</p>
-                </div>
-              )}
-              {order.delivery_address && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-faint">Delivery address</p>
-                  <p className="mt-1 whitespace-pre-line text-sm text-ink">{order.delivery_address}</p>
-                </div>
-              )}
-              {order.notes && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-faint">Notes</p>
-                  <p className="mt-1 whitespace-pre-line text-sm text-ink">{order.notes}</p>
-                </div>
-              )}
-            </div>
-          </motion.aside>
-        </>
-      )}
-    </AnimatePresence>,
-    document.body,
-  );
-}

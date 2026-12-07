@@ -18,6 +18,7 @@ from typing import Any
 
 from ..dates import js_date_parse
 from ..intl import _group_indian, to_locale_string_en_in
+from .. import payment_details
 from ..jsonutil import js_number, js_string, js_to_fixed, js_trim, js_truthy
 from .engine import create_pdf
 
@@ -211,12 +212,13 @@ def invoice_doc_definition(invoice: dict, items: list[dict], settings_rows: list
 
     payment_mode = js_trim(js_string(_or(inv.get("payment_mode"), inv.get("payment_method"), inv.get("mode"),
                                          s.get("DEFAULT_PAYMENT_MODE"), ""))).lower()
-    bank_name = _or(inv.get("bank_name"), s.get("BANK_NAME"), None)
-    account_holder = _or(inv.get("account_holder"), s.get("BANK_ACCOUNT_HOLDER"), None)
-    account_no = _or(inv.get("account_number"), s.get("BANK_ACCOUNT_NO"), s.get("BANK_ACCOUNT_NUMBER"), None)
-    ifsc = _or(inv.get("ifsc_code"), s.get("BANK_IFSC"), s.get("BANK_IFSC_CODE"), None)
-    branch = _or(inv.get("branch"), s.get("BANK_BRANCH"), None)
-    upi_id = _or(inv.get("upi_id"), s.get("UPI_ID"), s.get("COMPANY_UPI"), None)
+    pd = payment_details.from_settings(s)  # the same reader as GET /api/settings/payment-details
+    bank_name = _or(inv.get("bank_name"), pd["bank_name"], None)
+    account_holder = _or(inv.get("account_holder"), pd["account_holder"], None)
+    account_no = _or(inv.get("account_number"), pd["account_number"], None)
+    ifsc = _or(inv.get("ifsc_code"), pd["ifsc"], None)
+    branch = _or(inv.get("branch"), pd["branch"], None)
+    upi_id = _or(inv.get("upi_id"), pd["upi_id"], None)
     upi_qr = _or(inv.get("upi_qr"), s.get("UPI_QR_INFO"), None)
     payment_ref = js_trim(js_string(_or(inv.get("payment_reference"), inv.get("utr"), inv.get("transaction_id"),
                                         inv.get("ref"), "")))
@@ -260,11 +262,10 @@ def invoice_doc_definition(invoice: dict, items: list[dict], settings_rows: list
                       + "\nStatus:",
                       f"UPI Instant Transfer\n{S(_or(upi_id, 'Not provided'))}"
                       + (f"\n{S(upi_qr)}" if js_truthy(upi_qr) else "") + f"\n{status_upper}")]
-    elif (js_truthy(bank_name) or js_truthy(account_no) or js_truthy(ifsc) or "bank" in payment_mode
-          or "neft" in payment_mode or "rtgs" in payment_mode or "cheque" in payment_mode):
+    elif js_truthy(bank_name) or js_truthy(account_no) or js_truthy(ifsc):
         payment = [heading("BANK SETTLEMENT DETAILS"),
                    kv(80, "Bank Name:\nAccount Name:\nAccount No:\nIFSC Code:\nBranch:\nStatus:",
-                      f"{S(_or(bank_name, '-'))}\n{S(_or(account_holder, company_name))}\n{S(_or(account_no, '-'))}\n"
+                      f"{S(_or(bank_name, '-'))}\n{S(_or(account_holder, '-'))}\n{S(_or(account_no, '-'))}\n"
                       f"{S(_or(ifsc, '-'))}\n{S(_or(branch, '-'))}\n{status_upper}")]
     else:
         payment = [heading("PAYMENT DETAILS"),

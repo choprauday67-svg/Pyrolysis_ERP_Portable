@@ -450,10 +450,74 @@ These change the Phase 5 contract on purpose, at the owner's request:
   (delete it there). An order cancelled after acceptance voids its invoice in
   Zoho after the ERP change; a failure is kept as `void_pending`.
 - **New frontend served.** FastAPI, Docker and Vercel serve `web/dist`; the
-  classic pages redirect to the new screens. **Order screens are not rebuilt
-  yet** (buyer ordering and payment, staff verify / reject payment, accept,
-  reject, status changes), so those flows are unavailable in the new site:
-  a blocker for deploying this phase.
+  classic pages redirect to the new screens.
+
+### Order screens in the new frontend (open points for the final audit)
+
+Rebuilt with no API change (`web/src/components/dashboard/order-sheet.tsx`,
+`place-order.tsx`; mapping in `web/README.md`). Checked only against the mock
+API (one walk-through: place, pay, verify, accept, ship); **not checked against
+the FastAPI app or the guarded fake database.**
+
+- **Bank details** (fixed 2026-12-07): no longer hard-coded; see "Payment
+  (bank) details" below.
+- **Buyers can't cancel their own order** (no endpoint; same as before). They
+  have to ask the plant; the Admin cancels it.
+- **Refunds are a flag only.** A paid order rejected or cancelled gets
+  `refund_due = 1` (shown as "Refund due"); there is no action or record for
+  paying the refund back, as before.
+- **Admin can submit payment for a buyer** (the server allows it); the sheet
+  shows the payment form to the Admin too.
+- **Notes** are now sent with a new order (the classic form never sent them;
+  the API always accepted them).
+- **Zoho:** accepting or rejecting an order goes through Zoho when it is
+  connected; a Zoho refusal (502) shows as an error toast. Not exercised in
+  the UI. The "Plant Weighbridge Counter" payment method is recorded in Zoho as
+  a bank transfer (`zoho.payment_mode` only knows UPI, cash, cheque, card).
+- `/api/bookings/all` and `/my` are loaded whole (no paging), as before.
+- The order-history labels assume the event action names in `bookings.py`
+  (`create`, `submit_payment`, `verify_payment`, `reject_payment`, `accept`,
+  `process`, `ship`, `complete`, `reject`, `cancel`); others show
+  "Moved to <status>".
+
+### Payment (bank) details (2026-12-07)
+
+The plant's beneficiary name, bank, account number, IFSC, branch and UPI ID
+live in the `settings` table (no schema change, no migration) and are read by
+one helper, `app/payment_details.py`, for both the invoice PDF and the buyer's
+payment screen. **New API (additive, not in the old Express API):**
+`GET /api/settings/payment-details` (any signed-in user; returns only those six
+fields plus `bank_configured`, `upi_configured`, `missing`) and
+`POST /api/settings/bank-details` (Admin only; validates IFSC, 9–18 digit
+account number, UPI format; all four bank fields together or none). Admin edits
+them in the new Settings screen (`/dashboard/settings`). Checked only against
+the guarded fake database and the mock.
+
+- **Nothing is configured in any real database yet** (not checked; the schema
+  seeds no bank rows). Until the Admin saves them, buyers see "bank details are
+  not set up yet" and unpaid invoice PDFs say "Payment details not configured".
+  The Admin must enter the real details after deploying.
+- The old hard-coded values (HDFC / SBI, IFSC `HDFC0001234`, account
+  50200088921822, `haritmangal@upi`) are gone from `web/`; they remain in the
+  unserved classic `frontend/biz-dashboard.js`, removed with `frontend/`.
+- Deliberate PDF changes: an unpaid invoice with no bank details shows the
+  "not configured" note instead of a bank box of dashes, and "Account Name" no
+  longer falls back to the company name.
+- Saving also updates the older alias keys (`BANK_ACCOUNT_NUMBER`,
+  `BANK_IFSC_CODE`, `COMPANY_UPI`) where those rows exist, so a cleared value
+  can't show through. Existing invoices and orders are untouched (details are
+  read when the PDF is drawn, so old invoices print the current details).
+- No change history for these settings (only `updated_at` and a server log
+  line naming the Admin). Consider an audit table if needed.
+
+### Invoice and report documents (final validation, 2026-12-07)
+
+- With Zoho connected, the invoice PDF is Zoho's own (its template and bank
+  details); the server draws it only when Zoho is off or unreachable.
+- `npm run dev:mock` now draws invoices, order invoices, the GST sales PDF and
+  the monthly .xlsx with the server's real generators
+  (`web/mock/render_document.py`, run with `backend_py/.venv`, database
+  blocked). Without that virtualenv it falls back to placeholder files.
 
 ## Open: later phases
 

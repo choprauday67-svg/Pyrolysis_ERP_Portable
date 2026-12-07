@@ -4,7 +4,10 @@
  * classic tools. In memory; resets when the dev server restarts. Role checks
  * follow the Phase 6 matrix (Admin passes every check).
  */
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -145,7 +148,56 @@ const expenses: { id: number; type: string; amount: number; date: string; descri
 
 /* ── Files ─────────────────────────────────────────────────────────────────── */
 
-function pdf(title: string) {
+/**
+ * Real documents: mock/render_document.py draws them with the server's own
+ * generators (app/pdf/invoice.py, app/pdf/gst_report.py, the openpyxl
+ * workbook) using backend_py/.venv. No database is involved. Returns null when
+ * the virtualenv is missing, and the caller sends the placeholder instead.
+ */
+const PY = [resolve(process.cwd(), "../backend_py/.venv/Scripts/python.exe"), resolve(process.cwd(), "../backend_py/.venv/bin/python")].find(existsSync);
+const RENDERER = resolve(process.cwd(), "mock/render_document.py");
+/**
+ * Mock settings table. No bank details to begin with (the server has no
+ * defaults either): sign in as Admin and fill in Settings → Payment details.
+ * Same keys and rules as app/payment_details.py.
+ */
+const settingsStore: Record<string, string> = { COMPANY_NAME: "Harit Mangal Industries", COMPANY_GST: "23AAACH7400M1ZZ" };
+export const mockSettings = () => Object.entries(settingsStore).map(([setting_key, setting_value]) => ({ setting_key, setting_value }));
+const PD_FIELDS: Record<string, string> = { account_holder: "BANK_ACCOUNT_HOLDER", bank_name: "BANK_NAME", account_number: "BANK_ACCOUNT_NO", ifsc: "BANK_IFSC", branch: "BANK_BRANCH", upi_id: "UPI_ID" };
+const PD_LABELS: Record<string, string> = { account_holder: "Beneficiary name", bank_name: "Bank name", account_number: "Account number", ifsc: "IFSC", branch: "Branch", upi_id: "UPI ID" };
+const PD_BANK = ["account_holder", "bank_name", "account_number", "ifsc"];
+function paymentSummary() {
+  const data = Object.fromEntries(Object.entries(PD_FIELDS).map(([f, k]) => [f, settingsStore[k]?.trim() || null]));
+  const missing = PD_BANK.filter((f) => !data[f]);
+  return { data, bank_configured: missing.length === 0, upi_configured: Boolean(data.upi_id), missing: missing.map((f) => PD_LABELS[f]) };
+}
+function validatePayment(b: Record<string, unknown>): [Record<string, string>, string | null] {
+  const c = Object.fromEntries(Object.keys(PD_FIELDS).map((f) => [f, b[f] == null ? "" : String(b[f]).trim()]));
+  c.account_number = c.account_number.replace(/\s+/g, "");
+  c.ifsc = c.ifsc.toUpperCase();
+  const bank = PD_BANK.map((f) => c[f]);
+  if (bank.some(Boolean) && !bank.every(Boolean)) return [c, `Fill in every bank field (${PD_BANK.filter((f) => !c[f]).map((f) => PD_LABELS[f]).join(", ")}) or leave them all empty.`];
+  if (!bank.some(Boolean) && !c.upi_id) return [c, "Enter the bank account details, a UPI ID, or both."];
+  for (const f of ["account_holder", "bank_name", "branch"]) if (c[f].length > 100) return [c, `${PD_LABELS[f]} must be at most 100 characters.`];
+  if (c.account_holder && c.account_holder.length < 2) return [c, "Beneficiary name is too short."];
+  if (c.bank_name && c.bank_name.length < 2) return [c, "Bank name is too short."];
+  if (c.account_number && !/^\d{9,18}$/.test(c.account_number)) return [c, "Account number must be 9 to 18 digits."];
+  if (c.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(c.ifsc)) return [c, "IFSC must be 11 characters: 4 letters, 0, then 6 letters or digits (e.g. ABCD0123456)."];
+  if (c.upi_id && !/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$/.test(c.upi_id)) return [c, "UPI ID must look like name@bank."];
+  return [c, null];
+}
+export function renderDocument(request: Record<string, unknown>): Buffer | null {
+  if (!PY) return null;
+  const r = spawnSync(PY, [RENDERER], { input: JSON.stringify(request), maxBuffer: 32 * 1024 * 1024, timeout: 30_000, windowsHide: true });
+  if (r.status !== 0 || !r.stdout?.length) {
+    console.warn("[mock] document renderer failed:", r.error?.message ?? r.stderr?.toString().slice(-500));
+    return null;
+  }
+  return r.stdout;
+}
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export function pdf(title: string) {
   const text = `Mock document: ${title}`.replace(/[()\\]/g, "");
   const stream = `BT /F1 14 Tf 60 780 Td (${text}) Tj ET`;
   const objs = [
@@ -183,6 +235,16 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
   const deny = () => (send(res, 403, { success: false, message: "Access denied" }), true);
   const bad = (message: string, status = 400) => (send(res, status, { success: false, message }), true);
   let g: RegExpMatchArray | null;
+
+  /* Payment details: any signed-in user reads; Admin saves */
+  if (path === "/api/settings/payment-details" && m === "GET") return send(res, 200, { success: true, ...paymentSummary() }), true;
+  if (path === "/api/settings/bank-details" && m === "POST") {
+    if (user.role !== "Admin") return deny();
+    const [clean, error] = validatePayment(await readBody(req));
+    if (error) return bad(error);
+    for (const [f, k] of Object.entries(PD_FIELDS)) settingsStore[k] = clean[f];
+    return send(res, 200, { success: true, message: "Payment details saved.", ...paymentSummary() }), true;
+  }
 
   /* Invoices */
   if (path === "/api/invoices" && m === "GET") return allow(ACC) ? (send(res, 200, { success: true, invoices }), true) : deny();
@@ -229,7 +291,11 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
     const action = g[2] ?? "";
     if (!inv) return bad("Invoice not found", 404);
     if (action === "" && m === "GET") return send(res, 200, { success: true, invoice: inv, items: items.filter((x) => x.invoice_id === inv.id) }), true;
-    if (action === "/pdf" && m === "GET") return file(res, "application/pdf", `${inv.invoice_number}.pdf`, pdf(`invoice ${inv.invoice_number}`)), true;
+    if (action === "/pdf" && m === "GET") {
+      const lines = items.filter((x) => x.invoice_id === inv.id);
+      const body = renderDocument({ kind: "invoice", invoice: { ...inv, payment_method: "Bank Transfer / NEFT", payment_amount: inv.total_amount }, items: lines, settings: mockSettings() });
+      return file(res, "application/pdf", `${inv.invoice_number}.pdf`, body ?? pdf(`invoice ${inv.invoice_number}`)), true;
+    }
     if (action === "/status" && m === "PATCH") {
       const next = String((await readBody(req)).payment_status ?? "");
       if (!["Pending", "Paid", "Overdue"].includes(next)) return bad("Invalid payment status");
@@ -381,11 +447,26 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
         true
       );
     }
-    if (path === "/api/reports/monthly-profit/export/excel")
+    if (path === "/api/reports/monthly-profit/export/excel") {
+      if (!/^\d{4}-\d{2}$/.test(month)) return bad("Month must be YYYY-MM");
+      const inMonth = issued.filter((i) => i.invoice_date.startsWith(month));
+      const revenue = r2(inMonth.reduce((a, i) => a + i.taxable_amount, 0));
+      const gross = r2(inMonth.reduce((a, i) => a + i.total_amount, 0));
+      const collected = r2(inMonth.filter((i) => i.payment_status === "Paid").reduce((a, i) => a + i.total_amount, 0));
+      const expense = r2(184500 + expenses.filter((e) => e.date.startsWith(month)).reduce((a, e) => a + e.amount, 0));
+      const profit = r2(revenue - expense);
+      const fin = { revenue, gstOutput: r2(gross - revenue), grossBilled: gross, collected, receivables: r2(gross - collected), totalExpenses: expense, netProfit: profit, marginPct: revenue ? r2((profit / revenue) * 100) : 0 };
+      const body = renderDocument({ kind: "excel", month, fin, estimated: expense });
+      if (body) return file(res, XLSX, `monthly-profit-${month}.xlsx`, body), true;
       return file(res, "text/csv; charset=utf-8", `monthly-profit-${month}.csv`, `Mock export for ${month}\n(the real server sends an .xlsx file)\n`), true;
+    }
     const gstRows = issued.filter((i) => i.invoice_date >= from && i.invoice_date <= to);
     if (path === "/api/reports/gst-sales") return send(res, 200, { success: true, report: gstRows, range: { from, to } }), true;
-    if (path === "/api/reports/gst-sales/export/pdf") return file(res, "application/pdf", `gst-sales-${from}-to-${to}.pdf`, pdf(`GST sales ${from} to ${to}`)), true;
+    if (path === "/api/reports/gst-sales/export/pdf") {
+      const company = Object.fromEntries(mockSettings().map((r) => [r.setting_key, r.setting_value]));
+      const body = renderDocument({ kind: "gst", rows: gstRows, company, from, to });
+      return file(res, "application/pdf", `gst-sales-${from}-to-${to}.pdf`, body ?? pdf(`GST sales ${from} to ${to}`)), true;
+    }
   }
 
   /* Batches: Accountant reads, Admin writes */
