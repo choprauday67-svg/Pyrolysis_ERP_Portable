@@ -43,6 +43,10 @@ def main() -> None:
     elif kind == "excel":
         from app.routers.reports import monthly_profit_workbook
         body = monthly_profit_workbook(req["month"], req["fin"], float(req.get("estimated") or 0))
+    elif kind in ("payroll-pdf", "payroll-excel"):
+        from app.payroll_export import payroll_pdf, payroll_workbook
+        render = payroll_pdf if kind == "payroll-pdf" else payroll_workbook
+        body = render(req["month"], req["sheet"], req["totals"])
     else:
         raise SystemExit(f"unknown kind {kind}")
     sys.stdout.buffer.write(body)

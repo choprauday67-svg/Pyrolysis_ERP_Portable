@@ -42,6 +42,8 @@ MIGRATED_PREFIXES = (
     "/api/analytics",
     "/api/reports",
     "/api/market-trends",
+    "/api/workers",
+    "/api/payroll",
     "/api/health",
 )
 # Single paths served by FastAPI (any method): the /api mount of the auth
@@ -52,7 +54,8 @@ LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "b
                     "invoice", "stats", "production-kpis", "search", "profit", "daily-production", "export", "csv",
                     "monthly-profit", "excel", "product-revenue", "expenses", "gst-sales", "commodities", "price",
                     "history", "histories", "valuation", "calculate", "health", "zoho-sync",
-                    "payment-details", "bank-details"}
+                    "payment-details", "bank-details", "notifications", "advances", "deduct", "defer",
+                    "void", "actions", "approve"}
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",

@@ -23,7 +23,7 @@ from .jsonutil import api_response, error_response
 from . import frontend, market, runtime
 from .middleware import BodyMiddleware, SecurityMiddleware
 from .routers import (analytics, auth, batches, bookings, customers, dashboard, expenses, inventory, invoices,
-                      market_trends, rates, reports, sales, settings, suppliers, users)
+                      market_trends, payroll, rates, reports, sales, settings, suppliers, users, workers)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("pyrolysis.api")
@@ -63,7 +63,7 @@ def create_app() -> FastAPI:
     for router in (customers.router, suppliers.router, expenses.router, rates.router, settings.router,
                    inventory.router, sales.router, batches.batches_router, batches.production_router,
                    users.router, invoices.router, bookings.router, dashboard.router, analytics.router,
-                   reports.router, market_trends.router, *auth.routers):
+                   reports.router, market_trends.router, workers.router, payroll.router, *auth.routers):
         app.include_router(router)
 
     @app.api_route("/api/health", methods=["GET", "HEAD"], include_in_schema=False)

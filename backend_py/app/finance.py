@@ -7,7 +7,9 @@ for financial KPIs (Phase 3 / H3), used by the dashboard, analytics and reports.
   gstOutput          = CGST + SGST + IGST on issued invoices.
   collected          = total_amount of Paid invoices.
   receivables        = total_amount of Pending + Overdue invoices.
-  netProfit          = net sales − expenses (integer paise);
+  netProfit          = net sales − expenses (integer paise; salary advances,
+                       expenses.type = 'salary_advance', are left out: they are
+                       an advance receivable, not a wage expense);
   marginPct          = netProfit / net sales × 100 (2 decimals).
 Draft and Cancelled invoices are excluded from every figure.
 
@@ -41,6 +43,11 @@ PRODUCTION_COST_PER_UNIT = {
 }
 DEFAULT_UNIT_COST = 25
 ISSUED_SQL = "payment_status IN ('Pending', 'Paid', 'Overdue')"
+# Salary advances (migration 006) are cash paid out against future wages: an
+# advance receivable, not an operating expense. They stay in `expenses` as the
+# cash-out record but never count against profit (no double counting with the
+# wages recorded later).
+OPERATING_EXPENSE_SQL = "type <> 'salary_advance'"
 
 
 def _or0(value: Any) -> float:
@@ -98,14 +105,15 @@ def _build_snapshot(inv: dict, expense_total: Any) -> dict:
 
 def financial_snapshot(conn: Connection) -> dict:
     inv = _invoice_totals(conn)
-    exp = node_rows(execute(conn, "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"))
+    exp = node_rows(execute(conn, f"SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE {OPERATING_EXPENSE_SQL}"))
     return _build_snapshot(inv, exp[0]["total"])
 
 
 def monthly_financial_snapshot(conn: Connection, month: str) -> dict:
     rng = month_range(month)
     inv = _invoice_totals(conn, " AND invoice_date >= ? AND invoice_date < ?", [rng["start"], rng["end"]])
-    exp = node_rows(execute(conn, "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE date >= ? AND date < ?",
+    exp = node_rows(execute(conn, f"SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE {OPERATING_EXPENSE_SQL} "
+                                  "AND date >= ? AND date < ?",
                             [rng["start"], rng["end"]]))
     return _build_snapshot(inv, exp[0]["total"])
 

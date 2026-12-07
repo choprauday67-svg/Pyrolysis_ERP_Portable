@@ -10,6 +10,11 @@ Unchanged on purpose: a failure returns 500 with the error text, as the
 Express controller did (PostgreSQL's message for database errors); see
 docs/KNOWN_ISSUES.md. PUT sets type, amount and date from the body as given
 (missing ones become NULL and fail in the database), as before.
+Salary advances (type 'salary_advance', migration 006) are created, voided and
+deducted only through /api/payroll (Admin): here POST/PUT refuse that type (400)
+and PUT/DELETE refuse an advance's row (409), so its balance can't drift. The
+'Labor' expense an approved payroll month records (payroll_records.expense_id)
+is locked the same way (409): the approved month is final.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from fastapi import APIRouter, Depends, Request
 from ..auth import CurrentUser, require_admin, require_roles
 from ..db import connection, transaction
 from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_truthy
+from ..payroll import ADVANCE_EXPENSE_TYPE
 from ..sqlcompat import db_error_message, execute
 
 log = logging.getLogger("pyrolysis.expenses")
@@ -37,6 +43,22 @@ def _fields(body: Any, holder: str):
         raise _JsError(f"Cannot destructure property 'type' of '{holder}' as it is "
                        f"{'undefined' if body is UNDEFINED else 'null'}.")
     return js_get(body, "type"), js_get(body, "amount"), js_get(body, "date")
+
+
+ADVANCE_TYPE_MESSAGE = "Salary advances are recorded with the employee advance form (Admin only)"
+ADVANCE_ROW_MESSAGE = "This is a salary advance. Change or void it from Payroll instead."
+PAYROLL_ROW_MESSAGE = "This wage expense was recorded by an approved payroll month and is locked."
+
+
+def _locked_row(conn, expense_id: str) -> str | None:
+    """Why this expense can't be changed here (a salary advance or an approved payroll's wages), or None."""
+    rows = execute(conn, "SELECT e.type, (SELECT COUNT(*) FROM payroll_records p WHERE p.expense_id = e.id) AS payroll "
+                         "FROM expenses e WHERE e.id = ?", [expense_id])
+    if not rows:
+        return None
+    if rows[0].get("type") == ADVANCE_EXPENSE_TYPE:
+        return ADVANCE_ROW_MESSAGE
+    return PAYROLL_ROW_MESSAGE if int(rows[0].get("payroll") or 0) else None
 
 
 def _failure(err: Exception):
@@ -72,6 +94,8 @@ def create_expense(request: Request, _: CurrentUser = Depends(require_roles("Acc
         type_, amount, date = _fields(request.state.body, "req.body")
         if not (js_truthy(type_) and js_truthy(amount) and js_truthy(date)):
             return error_response(400, "Please provide type, amount, and date")
+        if type_ == ADVANCE_EXPENSE_TYPE:
+            return error_response(400, ADVANCE_TYPE_MESSAGE)
         with transaction() as conn:
             new_id = execute(conn, "INSERT INTO expenses (type, amount, date) VALUES (?, ?, ?)",
                              [type_, amount, date])["insertId"]
@@ -85,7 +109,12 @@ def create_expense(request: Request, _: CurrentUser = Depends(require_roles("Acc
 def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(require_roles("Accountant"))):
     try:
         type_, amount, date = _fields(request.state.body, "data")
+        if type_ == ADVANCE_EXPENSE_TYPE:
+            return error_response(400, ADVANCE_TYPE_MESSAGE)
         with transaction() as conn:
+            locked = _locked_row(conn, expense_id)
+            if locked:
+                return error_response(409, locked)
             affected = execute(conn, "UPDATE expenses SET type = ?, amount = ?, date = ? WHERE id = ?",
                                [type_, amount, date, expense_id])["affectedRows"]
             if affected == 0:
@@ -100,6 +129,9 @@ def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(r
 def delete_expense(expense_id: str, _: CurrentUser = Depends(require_admin)):
     try:
         with transaction() as conn:
+            locked = _locked_row(conn, expense_id)
+            if locked:
+                return error_response(409, locked)
             affected = execute(conn, "DELETE FROM expenses WHERE id = ?", [expense_id])["affectedRows"]
         if affected == 0:
             return error_response(404, "Expense record not found")

@@ -1,4 +1,4 @@
-"""Read-only report of which migrations (backend/migrations/001–005) a database has.
+"""Read-only report of which migrations (backend/migrations/001–006) a database has.
 
     python scripts/migration_status.py --label staging    --url-env STAGING_DATABASE_URL
     python scripts/migration_status.py --label production --url-env PRODUCTION_DATABASE_URL
@@ -46,6 +46,9 @@ CHECKS: list[tuple[str, str, str, tuple]] = [
     *[("005", f"invoices.{c}", "column", ("invoices", c)) for c in ("zoho_invoice_id", "zoho_contact_id", "zoho_status")],
     ("005", "customers.zoho_contact_id", "column", ("customers", "zoho_contact_id")),
     ("005", "idx_invoices_zoho_id", "index", ("idx_invoices_zoho_id",)),
+    *[("006", t, "table", (t,)) for t in ("workers", "salary_advances", "advance_actions", "payroll_records")],
+    ("006", "idx_salary_advances_worker", "index", ("idx_salary_advances_worker",)),
+    ("006", "idx_payroll_records_period", "index", ("idx_payroll_records_period",)),
 ]
 
 SQL = {
@@ -98,7 +101,7 @@ def describe(url: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Read-only migration status (001–005) of one PostgreSQL database.")
+    ap = argparse.ArgumentParser(description="Read-only migration status (001–006) of one PostgreSQL database.")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--url-env", metavar="NAME", help="environment variable holding the database URL (preferred)")
     src.add_argument("--url", help="database URL (ends up in shell history; prefer --url-env)")
@@ -188,7 +191,7 @@ def report(cur, label: str) -> int:
         else:
             print("  invoice_sequences: in step with issued invoice numbers")
 
-    print(f"[{label}] {'all migrations 001-005 present' if all_ok else 'NOT READY: see above'}")
+    print(f"[{label}] {'all migrations 001-006 present' if all_ok else 'NOT READY: see above'}")
     return 0 if all_ok else 1
 
 

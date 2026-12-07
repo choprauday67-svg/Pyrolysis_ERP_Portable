@@ -2,15 +2,19 @@
  * Reports (Admin, Accountant) and plant log (Admin) — replaces frontend/reports.html.
  *  - Daily production (preview + CSV), monthly profit (preview + Excel),
  *    GST sales (preview + PDF), expense entry: Admin and Accountant.
+ *  - Employee (salary) advance mode of the expense form: Admin only. The
+ *    advance is cash out (an advance receivable, not counted in profit) and is
+ *    deducted only through the Payroll review.
  *  - Batch log, tyre intake and sale dispatch: Admin only (plant controls);
  *    shown under Production, not here.
  */
-import { Factory, FileSpreadsheet, FileText, Loader2, Package, Receipt, Truck } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Factory, FileSpreadsheet, FileText, HandCoins, Loader2, Package, Receipt, Truck } from "lucide-react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { dateShort, inr, qty, toNum } from "@/lib/format";
-import type { Batch, GstRow, MonthlyProfit } from "@/lib/types";
+import type { Batch, GstRow, MonthlyProfit, ScheduleType, Worker } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { InvoiceBadge } from "./invoices";
 import { DownloadButton, errText, Field, Input, Select, Spinner, Table, td, Textarea, todayIST, useToast } from "./kit";
@@ -249,13 +253,176 @@ function EntryCard({ i, icon, title, sub, onSubmit, busy, submitLabel, children,
 const EXPENSE_TYPES = [
   ["Electricity", "Electricity"],
   ["Maintenance", "Plant maintenance"],
-  ["Labor", "Labour and wages"],
+  ["Labor", "Labour and wages (other than approved payroll)"],
   ["Fuel", "Fuel and logistics"],
   ["Consumables", "Consumables and spares"],
   ["Other", "Other operational cost"],
 ] as const;
 
+type EntryMode = "expense" | "advance";
+
+/** Expense / employee advance switch (the advance mode is the Admin's). */
+function ModeSwitch({ mode, onMode }: { mode: EntryMode; onMode: (m: EntryMode) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Entry type" className="inline-flex rounded-full bg-navy/[0.06] p-1 sm:col-span-2 sm:justify-self-start">
+      {(
+        [
+          ["expense", "Operational expense"],
+          ["advance", "Employee advance"],
+        ] as const
+      ).map(([v, l]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={mode === v}
+          onClick={() => onMode(v)}
+          className={cn("focus-ring h-9 rounded-full px-4 text-sm font-semibold", mode === v ? "bg-white text-navy shadow-lift" : "text-muted hover:text-ink")}
+        >
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ExpenseEntry() {
+  const { user } = useAuth();
+  const [mode, setMode] = useState<EntryMode>("expense");
+  if (user?.role === "Admin" && mode === "advance") return <AdvanceEntry onMode={setMode} />;
+  return <OperationalExpenseEntry modeSwitch={user?.role === "Admin" ? <ModeSwitch mode={mode} onMode={setMode} /> : null} />;
+}
+
+const nextMonth = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+
+/** Installments the server will schedule (same rule as app/payroll.py: split = ceil in paise, last capped). */
+function previewSchedule(amount: number, type: ScheduleType, fixed: number, count: number, start: string) {
+  let left = Math.round(amount * 100);
+  const per = type === "fixed" ? Math.round(fixed * 100) : type === "split" ? Math.ceil(left / Math.max(count, 1)) : left;
+  const out: { month: string; amount: number }[] = [];
+  let month = start;
+  while (left > 0 && per > 0 && out.length < 60) {
+    const due = Math.min(per, left);
+    out.push({ month, amount: due / 100 });
+    left -= due;
+    month = nextMonth(month);
+  }
+  return out;
+}
+
+function AdvanceEntry({ onMode }: { onMode: (m: EntryMode) => void }) {
+  const toast = useToast();
+  const workers = useApi<{ data: Worker[] }>("/api/workers?status=active");
+  const [workerId, setWorkerId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(todayIST);
+  const [note, setNote] = useState("");
+  const [schedule, setSchedule] = useState<ScheduleType>("full");
+  const [fixed, setFixed] = useState("");
+  const [count, setCount] = useState("3");
+  const [start, setStart] = useState("");
+  const [busy, setBusy] = useState(false);
+  const worker = workers.data?.data.find((w) => String(w.id) === workerId);
+  const firstMonth = start || nextMonth(date.slice(0, 7));
+  const plan = useMemo(
+    () => (Number(amount) > 0 ? previewSchedule(Number(amount), schedule, Number(fixed), Math.trunc(Number(count)), firstMonth) : []),
+    [amount, schedule, fixed, count, firstMonth],
+  );
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const n = Number(amount);
+    if (!worker) return toast("Choose a worker", "error");
+    if (!(n > 0)) return toast("Enter an amount above ₹ 0", "error");
+    setBusy(true);
+    try {
+      const r = await api<{ message: string }>("/api/payroll/advances", {
+        method: "POST",
+        body: {
+          worker_id: worker.id,
+          amount: n,
+          date,
+          note: note.trim(),
+          schedule_type: schedule,
+          installment_amount: schedule === "fixed" ? Number(fixed) : undefined,
+          installment_count: schedule === "split" ? Number(count) : undefined,
+          start_month: firstMonth,
+        },
+      });
+      toast(r.message);
+      setAmount("");
+      setNote("");
+      setFixed("");
+      workers.reload();
+    } catch (err) {
+      toast(errText(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <EntryCard
+      i={3}
+      icon={<HandCoins aria-hidden />}
+      title="Give an employee advance"
+      sub="Cash out against future salary. It isn't counted as an expense in profit; it's recovered through Payroll, where each deduction is confirmed."
+      onSubmit={submit}
+      busy={busy}
+      submitLabel="Record advance"
+      className="xl:col-span-2"
+    >
+      <ModeSwitch mode="advance" onMode={onMode} />
+      <Field
+        label="Worker"
+        className="sm:col-span-2"
+        hint={worker ? `Monthly salary ${inr(worker.monthly_salary)} · pending advance ${inr(worker.pending_advance)}` : workers.error ?? "Active workers only."}
+      >
+        {(p) => (
+          <Select {...p} required value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+            <option value="">{workers.loading ? "Loading workers…" : "Choose a worker"}</option>
+            {workers.data?.data.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name} — salary {inr(w.monthly_salary)}, pending {inr(w.pending_advance)}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <Field label="Amount (₹)">{(p) => <Input {...p} type="number" min="0.01" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} />}</Field>
+      <Field label="Date">{(p) => <Input {...p} type="date" required value={date} max={todayIST()} onChange={(e) => setDate(e.target.value)} />}</Field>
+      <Field label="Deduction schedule">
+        {(p) => (
+          <Select {...p} value={schedule} onChange={(e) => setSchedule(e.target.value as ScheduleType)}>
+            <option value="full">Full deduction at the next payroll</option>
+            <option value="fixed">Fixed amount per month</option>
+            <option value="split">Split over a number of months</option>
+          </Select>
+        )}
+      </Field>
+      {schedule === "fixed" ? (
+        <Field label="Deduct per month (₹)">{(p) => <Input {...p} type="number" min="0.01" step="0.01" required value={fixed} onChange={(e) => setFixed(e.target.value)} />}</Field>
+      ) : schedule === "split" ? (
+        <Field label="Number of months">{(p) => <Input {...p} type="number" min="1" max="60" step="1" required value={count} onChange={(e) => setCount(e.target.value)} />}</Field>
+      ) : (
+        <div className="hidden sm:block" />
+      )}
+      <Field label="First deduction month" hint="Defaults to the month after the advance.">
+        {(p) => <Input {...p} type="month" min={date.slice(0, 7)} value={firstMonth} onChange={(e) => setStart(e.target.value)} />}
+      </Field>
+      <Field label="Note (optional)">{(p) => <Textarea {...p} rows={1} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+      {plan.length > 0 && (
+        <p className="text-sm text-muted sm:col-span-2" aria-live="polite">
+          Planned: {plan.slice(0, 4).map((x) => `${x.month} ${inr(x.amount)}`).join(" · ")}
+          {plan.length > 4 ? ` · … ${plan.length} months` : ""}. Each month still needs your confirmation in Payroll.
+        </p>
+      )}
+    </EntryCard>
+  );
+}
+
+function OperationalExpenseEntry({ modeSwitch }: { modeSwitch: ReactNode }) {
   const toast = useToast();
   const [type, setType] = useState("Electricity");
   const [amount, setAmount] = useState("");
@@ -280,6 +447,7 @@ function ExpenseEntry() {
   };
   return (
     <EntryCard i={3} icon={<Receipt aria-hidden />} title="Record an expense" sub="Operational costs count against monthly profit." onSubmit={submit} busy={busy} submitLabel="Record expense" className="xl:col-span-2">
+      {modeSwitch}
       <Field label="Category">
         {(p) => (
           <Select {...p} value={type} onChange={(e) => setType(e.target.value)}>

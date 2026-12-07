@@ -145,6 +145,12 @@ const batches = [
   { id: 5, batch_number: `B-${today().slice(0, 4)}-120`, date: today(), input_tyres: 2800, oil_output: null, carbon_output: null, steel_output: null, gas_output: null, status: "Planned" },
 ];
 const expenses: { id: number; type: string; amount: number; date: string; description: string }[] = [];
+/** payroll-mock.ts: an approved payroll month records the gross salary as a 'Labor' expense. */
+export function recordMockExpense(type: string, amount: number, date: string, description = "") {
+  const e = { id: ++nextId, type, amount, date, description };
+  expenses.push(e);
+  return e.id;
+}
 
 /* ── Files ─────────────────────────────────────────────────────────────────── */
 
@@ -505,7 +511,9 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
     if (!allow(ACC)) return deny();
     const b = await readBody(req);
     if (!b.type || !(Number(b.amount) > 0) || !b.date) return bad("Type, a positive amount and date are required");
-    const e = { id: ++nextId, type: String(b.type), amount: Number(b.amount), date: String(b.date), description: String(b.description ?? "") };
+    // Salary advances go through /api/payroll/advances (payroll-mock.ts) and never count against profit.
+    if (b.type === "salary_advance") return bad("Salary advances are recorded with the employee advance form (Admin only)");
+    const e ={ id: ++nextId, type: String(b.type), amount: Number(b.amount), date: String(b.date), description: String(b.description ?? "") };
     expenses.push(e);
     return send(res, 201, { success: true, data: e }), true;
   }

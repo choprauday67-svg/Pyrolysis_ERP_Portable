@@ -332,3 +332,94 @@ export interface PaymentDetailsResponse {
   missing: string[];
   message?: string;
 }
+
+/* ── Workers, salary advances and payroll (migration 006) ─────────────────── */
+
+export type WorkerStatus = "active" | "inactive";
+export interface Worker {
+  id: number;
+  name: string;
+  phone: string | null;
+  designation: string | null;
+  monthly_salary: number;
+  status: WorkerStatus;
+  notes?: string | null;
+  /** Balance of the worker's open salary advances. */
+  pending_advance?: number;
+}
+
+export type ScheduleType = "full" | "fixed" | "split";
+export interface SalaryAdvance {
+  id: number;
+  worker_id: number;
+  worker_name: string;
+  expense_id: number | null;
+  amount: number;
+  advance_date: string;
+  note: string | null;
+  schedule_type: ScheduleType;
+  installment_amount: number | null;
+  installment_count: number | null;
+  start_month: string;
+  remaining: number;
+  status: "open" | "settled" | "void";
+  installment_due: number;
+}
+
+/** An advance as it appears in one payroll month, with that month's decision. */
+export interface PayrollItem extends SalaryAdvance {
+  action_id: number | null;
+  action: "deducted" | "deferred" | null;
+  action_amount: number | null;
+  remaining_before: number;
+}
+
+export interface PayrollRecord {
+  id: number;
+  worker_id: number;
+  period: string;
+  gross_salary: number;
+  advance_deduction: number;
+  net_pay: number;
+  /** The 'Labor' expense (gross salary) this approval recorded. */
+  expense_id: number | null;
+  status: "approved";
+  approved_at: string;
+}
+
+export interface PayrollRow {
+  worker: Worker;
+  gross_salary: number;
+  advance_deduction: number;
+  net_pay: number;
+  items: PayrollItem[];
+  pending_count: number;
+  approved: boolean;
+  record: PayrollRecord | null;
+  can_approve: boolean;
+}
+
+export interface PayrollMonth {
+  success: boolean;
+  period: string;
+  workers: PayrollRow[];
+  totals: { gross_salary: number; advance_deduction: number; net_pay: number; workers: number; approved: number; pending_items: number };
+}
+
+export interface PayrollNotice {
+  advance_id: number;
+  worker_id: number;
+  worker_name: string;
+  advance_date: string;
+  note: string | null;
+  amount: number;
+  remaining: number;
+  installment_due: number;
+  schedule_type: ScheduleType;
+}
+export interface PayrollNotices {
+  success: boolean;
+  period: string;
+  count: number;
+  items: PayrollNotice[];
+}

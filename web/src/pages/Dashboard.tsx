@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { BarChart3, ChevronDown, Factory, FileText, Home, IndianRupee, LayoutDashboard, LogOut, Package, PieChart, Settings, ShoppingCart, Users, UsersRound } from "lucide-react";
+import { BarChart3, ChevronDown, Factory, FileText, HardHat, Home, IndianRupee, LayoutDashboard, LogOut, Package, PieChart, Settings, ShoppingCart, Users, UsersRound, Wallet } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Wordmark } from "@/components/brand";
@@ -7,11 +7,13 @@ import { AnalyticsView } from "@/components/dashboard/analytics";
 import { CustomersView } from "@/components/dashboard/customers";
 import { InvoicesView } from "@/components/dashboard/invoices";
 import { ConfirmProvider, ToastProvider } from "@/components/dashboard/kit";
+import { PayrollBanner, PayrollBell, PayrollNoticesProvider, PayrollView } from "@/components/dashboard/payroll";
 import { PlaceOrderView } from "@/components/dashboard/place-order";
 import { RatesView } from "@/components/dashboard/rates";
 import { SettingsView } from "@/components/dashboard/settings";
 import { PlantLog, ReportsView } from "@/components/dashboard/reports";
 import { UsersView } from "@/components/dashboard/users";
+import { WorkersView } from "@/components/dashboard/workers";
 import { BuyerHome, OrdersView, OverviewView, ProductionView } from "@/components/dashboard/views";
 import type { Role } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -54,6 +56,8 @@ function navFor(role: Role): NavItem[] {
         { to: "/dashboard/reports", label: "Reports", icon: BarChart3, element: <ReportsView /> },
         { to: "/dashboard/analytics", label: "Analytics", icon: PieChart, element: <AnalyticsView />, more: true },
         { to: "/dashboard/customers", label: "Customers", icon: UsersRound, element: <CustomersView />, more: true },
+        { to: "/dashboard/payroll", label: "Payroll", icon: Wallet, element: <PayrollView />, more: true },
+        { to: "/dashboard/workers", label: "Workers", icon: HardHat, element: <WorkersView />, more: true },
         { to: "/dashboard/rates", label: "Rates", icon: IndianRupee, element: <RatesView />, more: true },
         ...(role === "Admin"
           ? [
@@ -183,6 +187,7 @@ export default function Dashboard() {
   return (
     <ToastProvider>
     <ConfirmProvider>
+    <PayrollNoticesProvider enabled={user.role === "Admin"}>
     <div className="mesh min-h-dvh pb-28 md:pb-10">
       <a
         href="#main"
@@ -220,11 +225,15 @@ export default function Dashboard() {
               </NavLink>
             ))}
           </nav>
-          <UserMenu more={more} />
+          <div className="flex items-center gap-2">
+            {user.role === "Admin" && <PayrollBell />}
+            <UserMenu more={more} />
+          </div>
         </div>
       </header>
 
       <main id="main" className="mx-auto max-w-7xl px-3 pt-8 sm:px-5">
+        {user.role === "Admin" && location.pathname !== "/dashboard/payroll" && <PayrollBanner />}
         <Routes>
           {all.map((n) =>
             n.to === "/dashboard" ? (
@@ -259,6 +268,7 @@ export default function Dashboard() {
         </div>
       </nav>
     </div>
+    </PayrollNoticesProvider>
     </ConfirmProvider>
     </ToastProvider>
   );
