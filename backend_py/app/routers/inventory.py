@@ -2,11 +2,11 @@
 and controllers/inventoryController.js (removed); models/inventoryModel.js keeps
 only getTotalSummary (dashboard).
 
-  GET    /api/inventory          Production Employee, Accountant (+Admin)  {success, data: rows (+supplier_name)}
-  GET    /api/inventory/summary  Production Employee, Accountant (+Admin)  {success, data: {total_received, total_used, current_stock}}
-  GET    /api/inventory/:id      Production Employee, Accountant (+Admin)  {success, data} | 404
-  POST   /api/inventory          Production Employee (+Admin)  201 {success, data} | 400
-  PUT    /api/inventory/:id      Production Employee (+Admin)  {success, data} | 404
+  GET    /api/inventory          Accountant (+Admin)                       {success, data: rows (+supplier_name)}
+  GET    /api/inventory/summary  Accountant (+Admin)                       {success, data: {total_received, total_used, current_stock}}
+  GET    /api/inventory/:id      Accountant (+Admin)                       {success, data} | 404
+  POST   /api/inventory          Admin                         201 {success, data} | 400
+  PUT    /api/inventory/:id      Admin                         {success, data} | 404
   DELETE /api/inventory/:id      Admin                {success, message:'Inventory entry removed'} | 404
 Unchanged on purpose: 500s carry the error text, as the Express controller did.
 """
@@ -26,7 +26,8 @@ from ..sqlcompat import JsError, error_text, execute
 log = logging.getLogger("pyrolysis.inventory")
 router = APIRouter(prefix="/api/inventory")
 
-READERS = ("Production Employee", "Accountant")
+# Phase 6: Accountant reads stock purchases (reconciliation); only Admin records them.
+READERS = ("Accountant",)
 SELECT_ONE = """
     SELECT i.*, s.name as supplier_name
     FROM inventory i
@@ -90,7 +91,7 @@ def get_inventory(entry_id: str, _: CurrentUser = Depends(require_roles(*READERS
 
 
 @router.post("")
-def create_inventory(request: Request, _: CurrentUser = Depends(require_roles("Production Employee"))):
+def create_inventory(request: Request, _: CurrentUser = Depends(require_admin)):
     try:
         supplier_id, weight, type_, date = _fields(request.state.body, "req.body")
         if not (js_truthy(weight) and js_truthy(type_) and js_truthy(date)):
@@ -106,7 +107,7 @@ def create_inventory(request: Request, _: CurrentUser = Depends(require_roles("P
 
 @router.put("/{entry_id}")
 def update_inventory(entry_id: str, request: Request,
-                     _: CurrentUser = Depends(require_roles("Production Employee"))):
+                     _: CurrentUser = Depends(require_admin)):
     try:
         supplier_id, weight, type_, date = _fields(request.state.body, "data")
         with transaction() as conn:

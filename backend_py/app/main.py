@@ -42,7 +42,10 @@ async def lifespan(app: FastAPI):
     if enabled:
         runtime.test_connection()   # raises → the server does not start
         runtime.seed_demo_users()   # only with SEED_DEMO_USERS=true, never in production
-        market.service.start(market.INTERVAL_SECONDS)
+        # Phase 6: prices shown to users are the rates the Admin sets
+        # (/api/rates). The random market simulator is off unless asked for.
+        if os.environ.get("MARKET_SIMULATION") == "true":
+            market.service.start(market.INTERVAL_SECONDS)
     try:
         yield
     finally:

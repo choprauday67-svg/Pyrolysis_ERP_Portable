@@ -1,8 +1,8 @@
 """/api/reports — port of backend/routes/reportRoutes.js and
 controllers/reportController.js (Phase 5, step 7).
 
-  GET /api/reports/daily-production?date=             Production Employee, Accountant  {success, report, date}
-  GET /api/reports/daily-production/export/csv?date=  Production Employee, Accountant  text/csv attachment
+  GET /api/reports/daily-production?date=             Accountant (+Admin)              {success, report, date}
+  GET /api/reports/daily-production/export/csv?date=  Accountant (+Admin)              text/csv attachment
   GET /api/reports/monthly-profit?month=              Accountant  {success, month, revenue, …} | 400
   GET /api/reports/monthly-profit/export/excel?month= Accountant  .xlsx attachment | 400
   GET /api/reports/product-revenue?product_type=&month= Accountant {success, report, filter}
@@ -36,7 +36,7 @@ from ..sqlcompat import execute
 log = logging.getLogger("pyrolysis.reports")
 router = APIRouter(prefix="/api/reports")
 accountant = require_roles("Accountant")
-production_or_accountant = require_roles("Production Employee", "Accountant")
+production_or_accountant = require_roles("Accountant")  # Phase 6: Production Employee retired
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 

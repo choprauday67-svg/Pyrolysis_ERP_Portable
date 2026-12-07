@@ -2,8 +2,8 @@
 controllers/dashboardController.js (Phase 5, step 7).
 
   GET /api/dashboard/stats            Accountant                       summary, strategy, alerts, charts, marketTrends
-  GET /api/dashboard/production-kpis  Production Employee, Accountant  allTime, today, thisMonth, monthly, daily, stock, …
-  GET /api/dashboard/search?q=        Production Employee, Accountant  {results}
+  GET /api/dashboard/production-kpis  Accountant (+Admin)             allTime, today, thisMonth, monthly, daily, stock, …
+  GET /api/dashboard/search?q=        Accountant (+Admin)             {results}
 
 Revenue and profit come from app/finance.py (financialService), stock from
 app/stock.py (inventoryService) — both single implementations now. Date
@@ -33,7 +33,7 @@ from ..stock import current_stock
 log = logging.getLogger("pyrolysis.dashboard")
 router = APIRouter(prefix="/api/dashboard")
 accountant = require_roles("Accountant")
-production_or_accountant = require_roles("Production Employee", "Accountant")
+production_or_accountant = require_roles("Accountant")  # Phase 6: Production Employee retired
 
 
 def _max0(x: float) -> float:

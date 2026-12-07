@@ -22,7 +22,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Request
 
-from ..auth import CurrentUser, get_current_user, normalize_role
+from ..auth import RETIRED_ROLE_MESSAGE, RETIRED_ROLES, CurrentUser, get_current_user, normalize_role
 from ..db import connection, transaction
 from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_number, js_trim, js_truthy
 from ..security import generate_token, hash_password, verify_password
@@ -127,6 +127,8 @@ def login_user(request: Request):
 
         throttle.clear_login_failures(clean_email)
         role = normalize_role(user["role"])
+        if role in RETIRED_ROLES:
+            return error_response(403, RETIRED_ROLE_MESSAGE)
         token = generate_token(user["id"], role, user["token_version"])
         return api_response({"success": True, "token": token,
                              "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": role}})

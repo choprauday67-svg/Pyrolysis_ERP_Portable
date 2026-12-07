@@ -3,7 +3,7 @@ controllers/supplierController.js and models/supplierModel.js (removed).
 
   GET    /api/suppliers      Accountant (+Admin)  {success, data: rows}  newest first
   POST   /api/suppliers      Accountant (+Admin)  201 {success, message:'Supplier added', data} | 400 | 409
-  PUT    /api/suppliers/:id  Admin                {success, message:'Supplier updated', data} | 400 | 404 | 409
+  PUT    /api/suppliers/:id  Accountant (+Admin)  {success, message:'Supplier updated', data} | 400 | 404 | 409
   DELETE /api/suppliers/:id  Admin                {success, message:'Supplier removed'} | 404
 SQL is the Express SQL, unchanged (app/sqlcompat.py).
 """
@@ -86,7 +86,7 @@ def create_supplier(request: Request, _: CurrentUser = Depends(require_roles("Ac
 
 
 @router.put("/{supplier_id}")
-def update_supplier(supplier_id: str, request: Request, _: CurrentUser = Depends(require_admin)):
+def update_supplier(supplier_id: str, request: Request, _: CurrentUser = Depends(require_roles("Accountant"))):
     try:
         name, contact, location = _fields(request.state.body)
         errors = _validate(name, contact)

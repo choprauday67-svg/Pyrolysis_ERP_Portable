@@ -4,7 +4,7 @@ controllers/expenseController.js and models/expenseModel.js (removed).
   GET    /api/expenses      Accountant (+Admin)  {success, data: rows} newest date first
   GET    /api/expenses/:id  Accountant (+Admin)  {success, data} | 404
   POST   /api/expenses      Accountant (+Admin)  201 {success, data} | 400
-  PUT    /api/expenses/:id  Admin                {success, data} | 404
+  PUT    /api/expenses/:id  Accountant (+Admin)  {success, data} | 404
   DELETE /api/expenses/:id  Admin                {success, message:'Expense record removed'} | 404
 Unchanged on purpose: a failure returns 500 with the error text, as the
 Express controller did (PostgreSQL's message for database errors); see
@@ -82,7 +82,7 @@ def create_expense(request: Request, _: CurrentUser = Depends(require_roles("Acc
 
 
 @router.put("/{expense_id}")
-def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(require_admin)):
+def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(require_roles("Accountant"))):
     try:
         type_, amount, date = _fields(request.state.body, "data")
         with transaction() as conn:

@@ -2,10 +2,10 @@
 and controllers/salesController.js (removed); models/salesModel.js keeps
 create (order shipping) and getBuyerInsights (reports).
 
-  GET    /api/sales      Production Employee, Accountant (+Admin)  {success, data}
-  GET    /api/sales/:id  Production Employee, Accountant (+Admin)  {success, data} | 404
-  POST   /api/sales      Production Employee, Accountant (+Admin)  201 {success, data} | 400
-  PUT    /api/sales/:id  Production Employee, Accountant (+Admin)  {success, data} | 404
+  GET    /api/sales      Accountant (+Admin)                       {success, data}
+  GET    /api/sales/:id  Accountant (+Admin)                       {success, data} | 404
+  POST   /api/sales      Admin                                     201 {success, data} | 400
+  PUT    /api/sales/:id  Admin                                     {success, data} | 404
   DELETE /api/sales/:id  Admin  {success, message:'Sale record removed'} | 404
 Production Employees never see prices: their responses carry only id,
 product_type, quantity, buyer, date, created_at, and they cannot change
@@ -27,7 +27,8 @@ from ..sqlcompat import JsError, error_text, execute
 log = logging.getLogger("pyrolysis.sales")
 router = APIRouter(prefix="/api/sales")
 
-ROLES = ("Production Employee", "Accountant")
+# Phase 6: sales rows are stock-outs (plant floor). Accountant reads them; only Admin records them.
+ROLES = ("Accountant",)
 PE_FIELDS = ("id", "product_type", "quantity", "buyer", "date", "created_at")
 
 
@@ -77,7 +78,7 @@ def get_sale(sale_id: str, user: CurrentUser = Depends(require_roles(*ROLES))):
 
 
 @router.post("")
-def create_sale(request: Request, user: CurrentUser = Depends(require_roles(*ROLES))):
+def create_sale(request: Request, user: CurrentUser = Depends(require_admin)):
     try:
         body = request.state.body
         if body is UNDEFINED or body is None:
@@ -103,7 +104,7 @@ def create_sale(request: Request, user: CurrentUser = Depends(require_roles(*ROL
 
 
 @router.put("/{sale_id}")
-def update_sale(sale_id: str, request: Request, user: CurrentUser = Depends(require_roles(*ROLES))):
+def update_sale(sale_id: str, request: Request, user: CurrentUser = Depends(require_admin)):
     try:
         with transaction() as conn:
             existing = _read(conn, sale_id)

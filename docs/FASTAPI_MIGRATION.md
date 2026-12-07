@@ -34,6 +34,12 @@ frontend noticing.
   limit, security headers, transactions and advisory locks, integer-paise
   money, GST, invoice numbering, order and batch workflows.
 - Production and staging data are never modified by migration work.
+- **Phase 6 exceptions (deliberate, owner-requested):** the Production
+  Employee role is retired, the Accountant is restricted, `POST /api/rates`
+  validates and keeps a history (`GET /api/rates/history`, migration 004) and
+  the market simulator is off unless `MARKET_SIMULATION=true`. The exact
+  status-code changes are listed in `docs/KNOWN_ISSUES.md` ("Phase 6: roles and
+  rates"); everything else keeps the Express contract.
 
 ## Former Express architecture (inventory, for reference)
 

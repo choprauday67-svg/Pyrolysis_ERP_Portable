@@ -8,9 +8,9 @@ controllers/bookingController.js and models/bookingModel.js (Phase 3 / C5).
   POST  /api/bookings/:id/verify-payment  Accountant
   POST  /api/bookings/:id/reject-payment  Accountant
   GET   /api/bookings/:id/events          Accountant  order history
-  POST  /api/bookings/:id/accept          Accountant  accept + issue the GST invoice
-  POST  /api/bookings/:id/reject          Accountant
-  PATCH /api/bookings/:id/status          Accountant  Processing / Shipped / Completed / Cancelled
+  POST  /api/bookings/:id/accept          Admin       accept + issue the GST invoice
+  POST  /api/bookings/:id/reject          Admin
+  PATCH /api/bookings/:id/status          Admin       Processing / Shipped / Completed / Cancelled
   GET   /api/bookings/:id                 signed in   own order, or Admin/Accountant
   GET   /api/bookings/:id/invoice         signed in   the order's invoice PDF: own order, or Admin/Accountant
 (Admin passes every role check.)
@@ -42,7 +42,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from .. import gst
-from ..auth import CurrentUser, get_current_user, require_roles
+from ..auth import CurrentUser, get_current_user, require_admin, require_roles
 from ..dates import today_local
 from ..db import advisory_lock, connection, transaction
 from ..intl import to_locale_string_en_in
@@ -582,7 +582,7 @@ def _already_invoiced(invoice, booking):
 
 
 @router.post("/{booking_id}/accept")
-def accept_booking(booking_id: str, user: CurrentUser = Depends(accountant)):
+def accept_booking(booking_id: str, user: CurrentUser = Depends(require_admin)):
     def run():
         booking = _read(get_booking, booking_id)
         if not booking:
@@ -675,7 +675,7 @@ def accept_booking(booking_id: str, user: CurrentUser = Depends(accountant)):
 
 
 @router.post("/{booking_id}/reject")
-def reject_booking(booking_id: str, request: Request, user: CurrentUser = Depends(accountant)):
+def reject_booking(booking_id: str, request: Request, user: CurrentUser = Depends(require_admin)):
     def run():
         booking = _read(get_booking, booking_id)
         if not booking:
@@ -712,7 +712,7 @@ def _commodity(product_type: Any):
 
 
 @router.patch("/{booking_id}/status")
-def update_booking_status(booking_id: str, request: Request, user: CurrentUser = Depends(accountant)):
+def update_booking_status(booking_id: str, request: Request, user: CurrentUser = Depends(require_admin)):
     def run():
         body = _body(request)
         status = js_get(body, "status")

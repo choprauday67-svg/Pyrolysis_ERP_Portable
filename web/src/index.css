@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+/*
+ * Harit Mangal design tokens. The layout language (glass cards on a soft mesh,
+ * dark pill navigation) follows the Corbel dashboard in components/ui; the
+ * colours are the Harit Mangal brand: green #1FAA6B, amber #D98C2B, navy.
+ * Brand green and amber are fill colours: text uses the darker "-ink" shades,
+ * which keep a contrast of at least 4.5:1 on the light surfaces.
+ */
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand: #1faa6b;
+  --color-brand-strong: #13784a;
+  --color-brand-ink: #0f6b41;
+  --color-brand-soft: #d9f2e6;
+  --color-amber: #d98c2b;
+  --color-amber-ink: #8a5310;
+  --color-amber-soft: #f8e9d3;
+  --color-navy: #132238;
+  --color-navy-deep: #0a1120;
+
+  --color-ink: #13202b;
+  --color-muted: #4a5865;
+  --color-faint: #5d6b77;
+  --color-line: rgb(19 32 43 / 0.1);
+  --color-line-2: rgb(19 32 43 / 0.17);
+  --color-canvas: #e8eeea;
+  --color-surface: #fbfcfb;
+
+  --color-up: #1d6e52;
+  --color-up-soft: #d5eee4;
+  --color-down: #a93c25;
+  --color-down-soft: #f8e1da;
+  --color-warn: #7f5408;
+  --color-warn-soft: #f5ead2;
+  --color-info: #1b5e7a;
+  --color-info-soft: #d6eaf3;
+
+  --shadow-glass: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 24px 48px -30px rgb(20 60 44 / 0.32);
+  --shadow-lift: 0 1px 2px rgb(19 32 43 / 0.05), 0 14px 30px -16px rgb(20 60 44 / 0.32);
+  --shadow-pop: 0 24px 60px -18px rgb(19 40 32 / 0.34), 0 2px 6px rgb(19 40 32 / 0.08);
+
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@utility glass {
+  background: rgb(255 255 255 / 0.6);
+  border: 1px solid rgb(255 255 255 / 0.82);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+}
+
+@utility mesh {
+  background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(60rem 40rem at 8% -10%, rgb(31 170 107 / 0.22), transparent 60%),
+    radial-gradient(50rem 36rem at 100% 0%, rgb(217 140 43 / 0.16), transparent 60%),
+    radial-gradient(60rem 40rem at 50% 110%, rgb(120 180 210 / 0.2), transparent 60%);
+  background-attachment: fixed;
+}
+
+@utility focus-ring {
+  outline: none;
+  &:focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    font-feature-settings: "tnum" 1;
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  summary {
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

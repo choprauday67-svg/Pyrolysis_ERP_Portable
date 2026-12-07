@@ -26,6 +26,13 @@ log = logging.getLogger("pyrolysis.auth")
 
 ADMIN = "Admin"
 
+# Phase 6: the Production Employee role is retired. Plant work (batches,
+# inventory, stock-outs) is Admin-only. Accounts that still carry the role
+# cannot sign in (routers/auth.py) and existing sessions end on the next
+# request; no data is changed — an Admin can deactivate or re-role them.
+RETIRED_ROLES = frozenset({"Production Employee"})
+RETIRED_ROLE_MESSAGE = "This account type is no longer in use. Please contact an administrator."
+
 
 def normalize_role(role: Any) -> Any:
     if not js_truthy(role):
@@ -112,7 +119,10 @@ def get_current_user(request: Request) -> CurrentUser:
     if _js_number(tv if tv else 0) != float(row["token_version"]):
         raise ApiError(401, "Session expired. Please sign in again.")
 
-    user = CurrentUser(id=int(row["id"]), role=normalize_role(row["role"]), claims=claims)
+    role = normalize_role(row["role"])
+    if role in RETIRED_ROLES:
+        raise ApiError(401, RETIRED_ROLE_MESSAGE)
+    user = CurrentUser(id=int(row["id"]), role=role, claims=claims)
     request.state.user = user
     return user
 

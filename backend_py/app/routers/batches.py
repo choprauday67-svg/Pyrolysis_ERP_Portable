@@ -3,10 +3,10 @@ batches. Ported from backend/routes/batchRoutes.js and
 controllers/batchController.js (removed); models/batchModel.js keeps getAll and
 getSummary (analytics, dashboard, reports).
 
-  GET    /           Production Employee (+Admin)  {success, data}
-  GET    /:id        Production Employee (+Admin)  {success, data} | 404
-  POST   /           Production Employee (+Admin)  201 {success, data, warnings} | 400
-  PUT    /:id        Production Employee (+Admin)  {success, data, warnings} | 400 | 404 | 409
+  GET    /           Accountant (+Admin)           {success, data}
+  GET    /:id        Accountant (+Admin)           {success, data} | 404
+  POST   /           Admin                         201 {success, data, warnings} | 400
+  PUT    /:id        Admin                         {success, data, warnings} | 400 | 404 | 409
   DELETE /:id        Admin                         {success, message:'Batch deleted'} | 404
 
 Batch rules (Phase 3 / C4), unchanged:
@@ -116,10 +116,11 @@ def _as_db_text(value: Any, what: str) -> Any:
 
 def make_router(prefix: str) -> APIRouter:
     router = APIRouter(prefix=prefix)
-    pe = require_roles("Production Employee")
+    # Phase 6: plant floor. Accountant may read batches (reconciliation); only Admin writes.
+    reader = require_roles("Accountant")
 
     @router.get("")
-    def get_batches(_: CurrentUser = Depends(pe)):
+    def get_batches(_: CurrentUser = Depends(reader)):
         try:
             with connection() as conn:
                 rows = execute(conn, "SELECT * FROM batches ORDER BY date DESC")
@@ -129,7 +130,7 @@ def make_router(prefix: str) -> APIRouter:
             return error_response(500, "Unable to load batches")
 
     @router.get("/{batch_id}")
-    def get_batch(batch_id: str, _: CurrentUser = Depends(pe)):
+    def get_batch(batch_id: str, _: CurrentUser = Depends(reader)):
         try:
             with connection() as conn:
                 batch = _read(conn, batch_id)
@@ -141,7 +142,7 @@ def make_router(prefix: str) -> APIRouter:
             return error_response(500, "Unable to load batch")
 
     @router.post("")
-    def create_batch(request: Request, _: CurrentUser = Depends(pe)):
+    def create_batch(request: Request, _: CurrentUser = Depends(require_admin)):
         try:
             raw_body = request.state.body
             body = _fields_of(raw_body if js_truthy(raw_body) else {})
@@ -193,7 +194,7 @@ def make_router(prefix: str) -> APIRouter:
             return error_response(500, "Unable to save batch")
 
     @router.put("/{batch_id}")
-    def update_batch(batch_id: str, request: Request, _: CurrentUser = Depends(pe)):
+    def update_batch(batch_id: str, request: Request, _: CurrentUser = Depends(require_admin)):
         try:
             with transaction() as conn:
                 existing = _read(conn, batch_id)

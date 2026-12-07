@@ -35,7 +35,9 @@ from ..validation import LIMITS, check_new_password, clean_text, is_valid_email
 log = logging.getLogger("pyrolysis.users")
 router = APIRouter(prefix="/api/users")
 
-VALID_ROLES = ["Admin", "Production Employee", "Accountant", "Buyer"]
+# "Production Employee" is retired (Phase 6, see app/auth.py): it can no longer
+# be assigned; existing accounts keep it until an Admin changes or deactivates them.
+VALID_ROLES = ["Admin", "Accountant", "Buyer"]
 ROLE_ERROR = "Invalid role. Allowed roles: " + ", ".join(VALID_ROLES)
 USER_COLUMNS = "id, name, email, role, COALESCE(is_active, 1) AS is_active, created_at, updated_at"
 

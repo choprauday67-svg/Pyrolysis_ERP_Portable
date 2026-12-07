@@ -385,6 +385,39 @@ and **without** the read-only session setting. It wrote to `staging-phase0`
   SQLAlchemy engine replaced in Python) makes any real connection attempt fail
   before it reaches a database. Step 6 ran no checks against a real database.
 
+## Phase 6: roles and rates (deliberate API changes)
+
+These change the Phase 5 contract on purpose, at the owner's request:
+
+- **Production Employee retired.** Sign-in answers 403 "This account type is no
+  longer in use. Please contact an administrator."; an existing token gets 401
+  with the same message. `POST/PUT /api/users` no longer accept the role (400).
+  Existing rows are not changed; the Admin does plant work. The classic
+  frontend (`users.html`, `biz-dashboard.js`) still lists the role and its
+  dashboard; nobody can reach that dashboard any more.
+- **Accountant restricted** (financial read/write, operational read-only, no
+  plant controls, no user administration). Now 403 for the Accountant:
+  booking accept / reject / `PATCH status`; batch and production create and
+  update; inventory and sales writes; `DELETE` of expenses, suppliers,
+  customers and invoices; `/api/users`; `POST /api/rates`; settings writes.
+  Still allowed: all orders and their events, payment verify / reject,
+  invoices, expenses, suppliers and customers (create, edit, cancel invoices),
+  reads of batches, inventory, sales, production KPIs and reports.
+  The classic pages still show some buttons the Accountant can no longer use;
+  the server answers 403 for them.
+- **Rates.** `POST /api/rates` now validates (400 for a missing body, empty
+  product, unknown new product, price ≤ 0, over ₹1,00,000 or not a number;
+  Express stored anything) and writes `rate_history`. New
+  `GET /api/rates/history`. Needs migration
+  `backend/migrations/004_phase6_rate_history.sql` (additive) on staging, then
+  production after a backup branch, **before** this code is deployed; not
+  applied anywhere yet.
+- **Market simulator off by default.** It runs only with
+  `MARKET_SIMULATION=true`, so `commodity_prices` and the classic frontend's
+  market-trends panel stay at their last values.
+- Checked with the guarded fake-database harness (57 checks, no real database
+  reachable) and in the new UI against the mock API.
+
 ## Open: later phases
 
 - Month filters on `invoices.invoice_date` (a timestamp) still use the database

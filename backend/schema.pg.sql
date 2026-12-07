@@ -282,6 +282,17 @@ CREATE TABLE IF NOT EXISTS live_rates (
     updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
+-- Every change to live_rates (Phase 6, migrations/004)
+CREATE TABLE IF NOT EXISTS rate_history (
+    id             SERIAL        PRIMARY KEY,
+    product_type   TEXT          NOT NULL,
+    unit_price     NUMERIC(12,2) NOT NULL,
+    previous_price NUMERIC(12,2),
+    changed_by     INTEGER       REFERENCES users(id) ON DELETE SET NULL,
+    changed_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rate_history_product_time ON rate_history(product_type, changed_at DESC);
+
 -- ── 13. Commodity Market Prices ──────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS commodity_prices (
     id                SERIAL PRIMARY KEY,
@@ -327,6 +338,11 @@ INSERT INTO live_rates (product_type, unit_price) VALUES
     ('Carbon Black', 36.00),
     ('Steel',        26.50)
 ON CONFLICT (product_type) DO NOTHING;
+
+INSERT INTO rate_history (product_type, unit_price, previous_price, changed_at)
+SELECT r.product_type, r.unit_price, NULL, r.updated_at
+FROM live_rates r
+WHERE NOT EXISTS (SELECT 1 FROM rate_history h WHERE h.product_type = r.product_type);
 
 INSERT INTO commodity_prices (commodity, current_price, previous_price, trend_direction, change_percentage) VALUES
     ('Pyrolysis Oil', 500.00, 500.00, 'stable', 0),

@@ -22,7 +22,6 @@ log = logging.getLogger("pyrolysis.runtime")
 
 DEMO_USERS = [
     ("Admin User", "admin@pyrolysis.com", "admin123", "Admin"),
-    ("Plant Operator", "employee@pyrolysis.com", "employee123", "Production Employee"),
     ("Senior Accountant", "accountant@pyrolysis.com", "accountant123", "Accountant"),
     ("Key Buyer", "buyer@pyrolysis.com", "buyer123", "Buyer"),
 ]
