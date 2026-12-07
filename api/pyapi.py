@@ -1,7 +1,8 @@
-"""Vercel Python function: serves the API prefixes migrated to FastAPI.
+"""Vercel Python function: the whole API (FastAPI, backend_py/app).
 
-vercel.json rewrites those prefixes here (before the catch-all rule that
-sends the rest of /api to the Express function in api/index.js).
+vercel.json rewrites every /api path here; the frontend is served by
+Vercel's static hosting from frontend/ (the rewrites after the /api rules).
+The Express function api/index.js was removed in Phase 5, step 8.
 """
 
 import sys

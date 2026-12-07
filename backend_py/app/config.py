@@ -1,10 +1,9 @@
 """Settings, read once at startup.
 
-Uses the same environment as the Express backend (backend/.env, then the
-process environment), so both services see the same DATABASE_URL and
-JWT_SECRET. Unlike Express in development, FastAPI never invents a random JWT
-secret: tokens are issued by Express and must verify here, so a missing or
-weak secret stops the service in every environment.
+Reads backend/.env, then the process environment (the file the Express
+backend used, kept so existing deployments need no change). FastAPI never
+invents a random JWT secret (Express did in development): a missing or weak
+secret stops the service in every environment.
 """
 
 from __future__ import annotations
@@ -65,8 +64,8 @@ def _jwt_secret() -> str:
         problem = f"JWT_SECRET must be at least {JWT_MIN_LENGTH} characters"
     if problem:
         raise ConfigError(
-            f"{problem}. Refusing to start: the FastAPI service needs the same strong "
-            "JWT_SECRET as the Express backend (backend/.env or the environment)."
+            f"{problem}. Refusing to start: the API needs a strong "
+            "JWT_SECRET (backend/.env or the environment)."
         )
     return secret
 

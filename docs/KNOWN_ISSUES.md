@@ -1,6 +1,6 @@
 # Known issues
 
-## Phase 5: FastAPI migration (in progress)
+## Phase 5: FastAPI migration (complete; final audit pending)
 
 Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
 
@@ -11,23 +11,21 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   (step 4); `/api/invoices` except `GET /api/invoices/:id/pdf` (step 5);
   `/api/bookings` except `GET /api/bookings/:id/invoice` (step 6);
   `/api/dashboard`, `/api/analytics`, `/api/reports` except
-  `GET /api/reports/gst-sales/export/pdf` (step 7).
+  `GET /api/reports/gst-sales/export/pdf` (step 7); the three PDF
+  downloads, `/api/market-trends`, `/api/health`, static files and startup
+  tasks (step 8). **Express has been removed.**
   Same URLs, status codes,
   messages and JSON; checked read-only against `staging-phase0` (steps 2–3:
   byte-identical to the removed Express controllers for every GET and every
   error case; batch warnings and completion rules identical to the JS
   functions on all stored batches).
-  Everything else is still Express.
-- **Running locally now needs two processes:** Express and the FastAPI
-  service (`backend_py`). Without FastAPI the migrated routes return 502
-  `API service unavailable` (the dashboard then shows no settings, rates or
-  expenses), and the `rbac`/`system` test suites fail on those checks.
-- **Vercel:** `vercel.json` sends the migrated prefixes to the Python
-  function `api/pyapi.py`. **Not verified on Vercel yet**; deploy a preview
-  and check them before production.
-- **Both services must share `JWT_SECRET`.** FastAPI refuses to start without
-  a strong one (Express in development would invent a random one, and its
-  tokens would then fail in FastAPI).
+- *(Steps 1–7, resolved in step 8)* Running locally needed two processes
+  (Express proxying to FastAPI); now one: uvicorn on port 5000 (`start.bat`).
+- **Vercel:** `vercel.json` sends every `/api/*` path to the Python function
+  `api/pyapi.py`. **Not verified on Vercel yet**; deploy a preview and check
+  before production (see pending checks below).
+- **`JWT_SECRET` is required in every environment.** FastAPI refuses to start
+  without a strong one (Express in development invented a random one).
 - **Alembic:** only an empty baseline revision. Nothing is stamped; stamping
   creates `alembic_version` (schema change, needs approval).
 - **Unchanged on purpose:** a duplicate GST number on create/update is still a
@@ -143,7 +141,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     and 7. Likewise `services/financialService.js` → `app/finance.py` only.
     `utils/money.js` had no Node user left and was removed (`app/money.py`
     is the only money implementation).
-  - **Remaining small duplicates until step 8:** the GST sales list query
+  - **Remaining small duplicates until step 8 (resolved in step 8 — one
+    implementation each):** the GST sales list query
     (`invoiceModel.getSalesGstSummary` for the PDF and
     `reports.sales_gst_summary` for the JSON report, same SQL) and the
     market-trend summary read (`commodityTrendModel.getMarketTrendSummary`
@@ -162,8 +161,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     default (today / 1970-01-01) instead.
   - **Excel export** is written by `openpyxl` (new Python dependency):
     same sheet name, rows, cell values and types, and column widths; the
-    file's bytes and metadata differ from exceljs. The Node `exceljs`
-    dependency is now unused (left in `package.json` until step 8).
+    file's bytes and metadata differ from exceljs. (`exceljs` was removed
+    with the other Node dependencies in step 8.)
   - Unchanged on purpose: dashboard and KPI error bodies have no `success`
     field; `Inventory.getTotalSummary`'s two queries still run on
     `/api/dashboard/stats` though their result was never used; an array
@@ -173,10 +172,81 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     `financialService.getProductionSummary` was unused and was not ported.
   - Checked on the guarded fake database only (59 scenarios identical incl.
     CSV bytes and Excel cells); no real-database check in step 7.
+- Step 8 (PDFs, market trends, Express removal):
+  - **PDFs are produced by Python ports**, not by pdfmake/pdfkit
+    (`app/pdf/`, drawn with `reportlab`, new dependency). Measured on 6
+    invoice cases and 3 GST report cases (guarded fake database):
+    - *Invoice / order invoice PDF:* same document definition, pages, text
+      (font, size, colour, vertical position) and lines/boxes as pdfmake.
+      **Difference:** the port does not apply kerning, so right-aligned and
+      centred text (amounts, totals, headings) can sit up to 0.6 pt
+      horizontally away from where pdfmake put it; left-aligned text is
+      identical. Line breaking implements the Unicode rules the invoice text
+      needs (spaces, hyphens/dashes, no break before `/ ) ] } ! ? , . : ;`),
+      not all of UAX #14; very unusual text (other scripts, emoji, exotic
+      punctuation) could wrap differently. The file bytes differ (producer,
+      object layout, font subsetting).
+    - *GST sales report PDF:* identical layout and text operators. The
+      report's **existing defects are reproduced on purpose** (fixing them
+      changes the PDF; candidates for a later change): `₹` is outside the
+      standard fonts' encoding, so amounts show as `¹ 1192.40`; the invoice
+      date is printed as a full JavaScript date string (`Mon Nov 02 2026
+      00:00:00 GMT+0000 (Coordinated Universal Time)`) that wraps over
+      several lines in its 45 pt column; each row starts below the Status
+      cell of the previous row, so rows whose other cells wrap (long customer
+      names, the date) overlap the next row.
+  - **Market-trend feed:** one timer **per server process**. Several uvicorn
+    workers (`--workers N`) would each run the feed (N updates a minute); run
+    one worker, or `DISABLE_STARTUP_TASKS=true` on all but one. Not started on
+    Vercel (as before: Express never started it there), so production prices
+    move only when a long-running server is attached to the same database.
+    The price UPDATE and history INSERT now run in one transaction per
+    commodity.
+  - `HEAD` is now answered for `/api/health` and static files (`OPTIONS` and
+    `HEAD` on other API routes are still the Express-style 404).
+  - Unchanged on purpose: market-trend 500 bodies carry the database message
+    (`error`); `POST /api/market-trends/valuation/calculate` without a body
+    is a 500 with the JS TypeError text; `limit` is read with `parseInt`
+    (`abc` → `NaN` → database error 500). The three PDF routes and the GST
+    report have the same messages and filenames as before.
+  - **Node test suites removed** (`backend/tests`: `pdf`, `rbac`, `system`,
+    `users`) with Express; they exercised the Express app. Equivalent checks
+    are part of the final audit (below).
+  - `backend/.env` stays the env file (read by FastAPI and the scripts); the
+    admin and schema scripts are now `backend_py/scripts/create_admin.py`
+    and `apply_schema.py` (not run against any database in step 8).
+  - Fonts: Roboto (Apache-2.0) and the Adobe Helvetica AFM metrics are
+    shipped in `backend_py/app/fonts/` (`NOTICE.md`).
 - Write paths of the migrated modules (create/update/delete, settings and
   rates saves, sign-in and registration, invoice create/issue/cancel/delete,
   every order action) were not executed against staging (no data changes); they
   are part of the final audit on a fresh Neon branch.
+
+### Phase 5 — pending checks for the final audit
+
+Not run in Phase 5 (no comprehensive tests, no real database writes, no
+deployment). To do on a fresh Neon branch and a Vercel preview:
+1. Full functional run of every route (all roles), incl. write paths, against
+   a fresh Neon branch; replaces the removed Node test suites.
+2. Vercel preview: `/api/*` reaches `api/pyapi.py` (path seen by the ASGI
+   app, case and trailing slash), bundle contains `backend_py/app/**` with
+   the fonts, cold-start time with `reportlab`, PDF downloads (size and time
+   limits), static pages and SPA fallback, security headers. Check that the
+   Vercel project settings no longer expect a Node build/install step (no
+   `package.json` remains) — project settings were not looked at or changed.
+3. Invoice and GST PDFs opened in common viewers (Acrobat, Chrome, mobile)
+   and printed; compare with the Express output on real invoices from the
+   branch.
+4. Long-running server (`start.bat` / Docker): startup database check,
+   demo seeding refused in production, the 60 s feed updating
+   `commodity_prices` and `commodity_price_history`, clean shutdown.
+5. Docker image build and run (not built in step 8).
+6. `create_admin.py` and `apply_schema.py` on an empty branch.
+7. Licence review: Roboto (Apache-2.0) and the Adobe AFM files (pdfkit ships
+   them without Adobe's separate licence note).
+8. Step 1–4 real-database regression scripts and the open items above
+   (Alembic stamp needs approval; staging test data cleanup, incl. orders
+   138–148, stays for the final cleanup).
 
 ## Phase 4: PostgreSQL only
 

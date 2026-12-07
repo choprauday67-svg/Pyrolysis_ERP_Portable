@@ -1,6 +1,8 @@
 # Phase 5: Express → FastAPI migration plan
 
-Status: **in progress.** Migrated: `customers` (step 1); `suppliers`,
+Status: **complete (step 8).** Express, `api/index.js`, the proxy and every
+Node dependency are gone; FastAPI (`backend_py/`) is the whole backend and
+also serves the frontend locally. Migrated: `customers` (step 1); `suppliers`,
 `expenses`, `rates`, `settings` (step 2); `inventory`, `sales`, `batches`
 (also mounted as `production`) (step 3); `users` and `auth` — sign-in,
 registration and `me` on `/api/auth/*`, `/api/login`, `/api/register`,
@@ -9,10 +11,11 @@ except the PDF download `GET /api/invoices/:id/pdf`, which stays in Express
 (pdfmake) until the reports step (step 5); `bookings` (orders) except the
 order invoice PDF `GET /api/bookings/:id/invoice`, which also stays in Express
 (step 6); `dashboard`, `analytics` and `reports` except the GST sales PDF
-`GET /api/reports/gst-sales/export/pdf` (step 7). FastAPI is
-now the only token issuer; Node still verifies tokens (`middleware/auth.js`)
-for the routes it serves. **Express now serves only the three PDF downloads
-and `/api/market-trends`** (with its 60 s price timer).
+`GET /api/reports/gst-sales/export/pdf` (step 7); the three PDF downloads,
+`/api/market-trends` with its 60 s price feed, `/api/health`, startup checks,
+demo seeding, static/SPA serving and the admin/schema scripts (step 8).
+Pending checks for the final audit are listed in `KNOWN_ISSUES.md`
+("Phase 5 — pending checks for the final audit").
 
 ## Goal and rules
 
@@ -32,7 +35,7 @@ frontend noticing.
   money, GST, invoice numbering, order and batch workflows.
 - Production and staging data are never modified by migration work.
 
-## Current Express architecture (inventory)
+## Former Express architecture (inventory, for reference)
 
 `server.js` → `routes/*` → `controllers/*` → `models/*` → `config/db.js`, with
 shared logic in `services/` and `utils/`. Cross-cutting middleware:
@@ -141,15 +144,82 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
    and `settingsModel.getAll` for it. The dashboard reads the market-trend
    summary (`commodity_prices`) itself; the market-trends routes and timer
    stay in Express until step 8.
-8. Remove Express: move the three PDFs (invoice, order invoice, GST sales)
-   and market-trends (routes + timer) to FastAPI; then `server.js`, the proxy
-   and Node dependencies (`exceljs` is already unused) are deleted; static
-   frontend served by Vercel (already) and by FastAPI/uvicorn locally.
+8. **done (step 8): Express removed.**
+   - **PDFs.** `app/pdf/engine.py` is a port of the parts of pdfmake 0.3.11
+     the invoice uses (document context, page writer with unbreakable
+     blocks and repeated header rows, table processor, text inlines and line
+     breaking, star widths), drawn with `reportlab` (new dependency) with the
+     same Roboto files pdfmake embedded (`app/fonts/`, see `NOTICE.md`).
+     `app/pdf/invoice.py` is the exact port of `services/invoicePdfService.js`
+     (formatting, totals reconciliation, amount in words, box layout).
+     `app/pdf/gst_report.py` is a port of the pdfkit 0.18 subset the GST
+     sales report uses (Helvetica AFM metrics and kerning, line wrapper,
+     WinAnsi text encoding, automatic page continuation) and of
+     `reportController.exportGstSalesPdf`, quirks included (see
+     `KNOWN_ISSUES.md`). Routes: `GET /api/invoices/{id}/pdf` (Accountant),
+     `GET /api/bookings/{id}/invoice` (Admin, Accountant or the ordering
+     buyer), `GET /api/reports/gst-sales/export/pdf` (Accountant), with the
+     same status codes, messages and `Content-Disposition` filenames.
+   - **Market trends.** `app/market.py` (model reads, summary, valuation,
+     price update and history cleanup, and `MarketTrendService`: the same
+     simulated feed, ranges, momentum and 1 % cleanup chance) and
+     `app/routers/market_trends.py` (`/commodities`, `/summary`,
+     `/{commodity}/price`, `/{commodity}/history`, `/histories/all`,
+     `POST /valuation/calculate`). The dashboard now imports the summary from
+     `app/market.py` (one implementation).
+   - **60-second refresh.** The FastAPI lifespan (`app/main.py`) runs the
+     Express startup sequence on a long-running server: database check
+     (`SELECT 1`; failure stops startup, as `process.exit(1)` did), demo users
+     only with `SEED_DEMO_USERS=true` outside production (`app/runtime.py`),
+     then the feed: one cycle immediately and one every 60 s, each started
+     without waiting for the previous one (`setInterval` semantics), in a
+     worker thread so requests are never blocked; stopped on shutdown. Not
+     started on Vercel (`VERCEL` set — Express never started it there either,
+     because `server.js` was not the entry point) or with
+     `DISABLE_STARTUP_TASKS=true`. The price update now runs in one
+     transaction per commodity (Node ran the UPDATE and the history INSERT as
+     separate statements); same statements and parameters.
+   - **Static frontend.** `app/frontend.py` (registered last): files from
+     `frontend/` with `Cache-Control: public, max-age=0`, directory redirects,
+     `/marketTrends.js` as JavaScript, 404 for missing `/assets/*` and unknown
+     `/api/*`, SPA fallback to `index.html`; dotfiles and path traversal
+     refused. `/api/health` answers as before. On Vercel the static files are
+     still served by Vercel (`vercel.json`).
+   - **Scripts.** `backend_py/scripts/create_admin.py` and `apply_schema.py`
+     replace `backend/scripts/create_admin.js` and `backend/apply_schema_pg.js`
+     (same validation, SQL and output; nothing printed from the connection
+     string).
+   - **Removed:** `backend/server.js`, `api/index.js`, `backend/{config,
+     controllers,middleware,models,routes,services,templates,tests,utils}`,
+     both `package.json`/`package-lock.json` (Express, pdfmake, pdfkit,
+     exceljs, pg, bcryptjs, jsonwebtoken, cors, dotenv, nodemon),
+     `backend_py/Dockerfile` (merged into the root `Dockerfile`). Kept in
+     `backend/`: `schema.pg.sql`, `migrations/`, `scripts/*.sql`,
+     `.env.example` (still the env file location, `backend/.env`).
 
-Each step is one commit: port the module, delete the Express router, add the
-prefix to the forward list, essential checks.
+Each step was one commit: port the module, delete the Express router, add
+the prefix to the forward list, essential checks.
 
-## Topology during the migration (strangler pattern)
+## Topology
+
+**Now (after step 8):**
+
+```
+browser ──/api/*────────▶ FastAPI (uvicorn :5000 locally / Docker;
+                                   Vercel function api/pyapi.py)
+        ──/*.html, /assets──▶ FastAPI static (locally) / Vercel static
+```
+
+- `vercel.json` rewrites every `/api/(.*)` to `api/pyapi.py`; the frontend
+  rewrites are unchanged (bare `/api` stays the SPA page, as before).
+  `functions."api/pyapi.py".includeFiles` bundles `backend_py/app/**`, which
+  now includes the fonts. Python dependencies come from the root
+  `requirements.txt`. **Not yet verified on Vercel** (see pending checks).
+- Docker: one image (`Dockerfile`) with `backend_py/app` and `frontend/`,
+  uvicorn on port 5000; `docker-compose.yml` has one service.
+- `start.bat` starts uvicorn on port 5000 from `backend_py/.venv`.
+
+**During steps 1–7 (strangler pattern, historical):**
 
 ```
 browser ──/api/customers──▶ (local) Express proxy ──▶ FastAPI :8000
@@ -180,11 +250,12 @@ browser ──/api/customers──▶ (local) Express proxy ──▶ FastAPI :8
   FastAPI always requires a strong `JWT_SECRET` (no random dev fallback, since
   a per-process secret could never match Node's); it reads `backend/.env`.
 
-### Rollback per module
+### Rollback
 
-Revert the module's commit (re-adds the Express router, removes the prefix
-from `FASTAPI_PREFIXES` and the `vercel.json` rewrite). No data or schema
-changes are involved, so rollback is code-only.
+Revert the step's commit (step 8 re-adds Express, the proxy, `api/index.js`
+and the `vercel.json` rewrites, and the Node packages via the restored
+lock files). No data or schema changes are involved, so rollback is
+code-only.
 
 ## Contract parity rules (FastAPI side)
 
@@ -205,8 +276,11 @@ changes are involved, so rollback is code-only.
 | SQL params | `?` → `$n`; a path id is sent as text and cast by PostgreSQL (so `/abc` is a DB error → the handler's 500) | path ids are bound as text cast to integer, so the same ids succeed or fail. (Binding a Python `str` as-is makes SQLAlchemy add `::VARCHAR`, which PostgreSQL rejects against an integer column — caught by the Phase 5 checks.) |
 
 Known differences, kept on purpose (all edge cases the frontend never hits):
-- `OPTIONS` without `CORS_ORIGINS` and `HEAD` requests: Express answered
-  them automatically; FastAPI returns its Express-style 404.
+- `OPTIONS` without `CORS_ORIGINS` and `HEAD` requests on API routes:
+  Express answered them automatically; FastAPI returns its Express-style 404.
+  (`HEAD` is answered for `/api/health` and the static frontend.)
+- PDFs are produced by Python ports of pdfmake and pdfkit, not by those
+  libraries; see `KNOWN_ISSUES.md` for the measured differences.
 - No `ETag` header (Express adds one to JSON; API responses are `no-store`,
   so browsers never revalidate them).
 - urlencoded bodies are parsed flat (no `a[b]=` nesting); a JSON array sent
@@ -232,9 +306,9 @@ Known differences, kept on purpose (all edge cases the frontend never hits):
   startup, no `create_all`).
 - **Transactions:** `with transaction() as conn:` commits on success, rolls
   back on exception. `advisory_lock(conn, name)` runs
-  `pg_advisory_xact_lock(hashtext(name))` — the **same keys** as Node
-  (`'invoice_number'`, `'stock'`), so Express and FastAPI serialise against
-  each other while both are live.
+  `pg_advisory_xact_lock(hashtext(name))` — the same keys Node used
+  (`'invoice_number'`, `'stock'`), so workers and serverless instances
+  serialise against each other.
 - **Money / GST** (ported with invoices/bookings): Python `Decimal` in integer
   paise with ROUND_HALF_UP on absolute values, matching `utils/money.js`;
   `gstBreakdown`, state codes, GSTIN regex and company state from
@@ -323,13 +397,41 @@ locale, as on Vercel. The trimmed Express GST PDF was rendered on the fake
 database (valid `%PDF`, same filename and query parameters); proxy routing
 checked offline.
 
+Step 8 checks (guarded fake database only; no real database was used; the
+Node side ran from copies of the removed files in a scratch folder with the
+stub `config/db.js` and the target guard):
+- **Invoice PDF** (6 cases: intra-state pending bank, inter-state paid, cash
+  without settings, UPI fallback, nothing configured, 48 items over 3 pages):
+  the Python document definition equals pdfmake's input from the old service
+  in every case; rendered with PyMuPDF, page counts, every text span
+  (text, font, size, colour, y) and every line/rectangle are the same; a few
+  right-aligned or centred spans sit up to 0.6 pt apart horizontally
+  (pdfmake applies kerning, the port does not).
+- **GST sales PDF** (basic, empty/default range, 69 rows over 4 pages with an
+  invalid `from`): identical pages, span positions to 0.01 pt, drawings, and
+  the text operators byte for byte (`TJ` arrays with kerning); database error
+  → the same 500 JSON.
+- **Market trends:** 28/28 route scenarios identical to the old controller
+  and model (status, JSON, SQL, parameters), incl. `parseInt` limits (`abc`,
+  `7.9x`, repeated key), string/NULL prices, valuation fallbacks, missing body
+  and database errors. One feed cycle with a fixed random sequence (normal
+  move, legacy-price reset, missing commodity, cleanup): same 21 statements
+  and parameters, same momentum state.
+- **PDF routes:** 18 status/header checks (found, missing invoice or booking,
+  no items, buyer's own vs another buyer's order, roles, linked-booking and
+  settings read failures, GST settings failure → 500).
+- **App:** `/api/health` GET/HEAD, `/`, `/api` (SPA), `/marketTrends.js`
+  (JavaScript), unknown `/api/*` and `/assets/*` → 404, SPA fallback, security
+  headers on all of them; `create_admin.py` validation, insert and promote
+  paths on the stub.
+
 ## Running locally
 
 ```
 cd backend_py
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-server-header
+.venv\Scripts\python -m uvicorn app.main:app --port 5000 --no-server-header
 ```
 
-and `npm start` in `backend/` as before. Both read `backend/.env`.
+(or `start.bat`), then open http://localhost:5000. Reads `backend/.env`.

@@ -24,6 +24,7 @@ from ..dates import add_days, current_month_local, month_range, to_locale_date_s
 from ..db import connection
 from ..finance import financial_snapshot
 from ..intl import to_locale_string_en_in
+from ..market import market_trend_summary
 from ..jsonutil import (OBJECT_PROTO_KEYS, api_response, js_number, js_parse_float, js_parse_int, js_string,
                         js_to_fixed, js_trim, js_truthy, node_rows)
 from ..sqlcompat import execute
@@ -48,29 +49,6 @@ def _settings_map(rows: list[dict]) -> dict:
             continue
         out[key] = s.get("setting_value")
     return out
-
-
-def _market_trend_summary(conn) -> dict:
-    """CommodityTrend.getMarketTrendSummary() (read only; the market-trends module stays in Express)."""
-    commodities = node_rows(execute(conn, "SELECT * FROM commodity_prices ORDER BY commodity"))
-    if commodities:
-        total = 0.0
-        for c in commodities:
-            total += abs(js_parse_float(c.get("change_percentage")))
-        volatility = js_parse_float(js_to_fixed(total / len(commodities), 2))
-    else:
-        volatility = 0
-    return {
-        "commodities": [{
-            "name": c.get("commodity"),
-            "currentPrice": js_to_fixed(js_parse_float(c.get("current_price")), 2),
-            "previousPrice": js_to_fixed(js_parse_float(c.get("previous_price")), 2),
-            "changePercentage": js_to_fixed(js_parse_float(c.get("change_percentage")), 2),
-            "trend": c.get("trend_direction"),
-            "lastUpdated": c.get("last_updated"),
-        } for c in commodities],
-        "averageVolatility": volatility,
-    }
 
 
 def _gt(a: Any, b: float) -> bool:
@@ -176,7 +154,7 @@ def dashboard_stats(user: CurrentUser = Depends(accountant)):
             batches_data = node_rows(execute(conn, "SELECT * FROM batches ORDER BY date DESC"))
 
             try:
-                market_trends = _market_trend_summary(conn)
+                market_trends = market_trend_summary(conn)
             except Exception:  # noqa: BLE001 — Express logged a note and fell back
                 log.info("Note: Market trends not available yet")
                 market_trends = None

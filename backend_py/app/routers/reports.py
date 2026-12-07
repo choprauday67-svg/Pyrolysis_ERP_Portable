@@ -8,9 +8,7 @@ controllers/reportController.js (Phase 5, step 7).
   GET /api/reports/product-revenue?product_type=&month= Accountant {success, report, filter}
   GET /api/reports/expenses?from=&to=                 Accountant  {success, report, range}
   GET /api/reports/gst-sales?from=&to=                Accountant  {success, report, range}
-
-GET /api/reports/gst-sales/export/pdf stays in Express (pdfkit), like the
-invoice PDFs; the proxy and vercel.json route only that path there.
+  GET /api/reports/gst-sales/export/pdf?from=&to=     Accountant  PDF attachment (step 8, app/pdf/gst_report.py)
 
 Dates: "today" and "this month" are business-local (Asia/Kolkata,
 app/dates.py); date filters are 'YYYY-MM-DD' parameters (other forms are
@@ -32,6 +30,7 @@ from ..dates import add_days, current_month_local, is_valid_month, parse_date_in
 from ..db import connection
 from ..finance import monthly_estimated_production_cost, monthly_financial_snapshot
 from ..jsonutil import api_response, error_response, js_number, js_string, js_to_fixed, js_truthy, node_rows
+from ..pdf.gst_report import gst_sales_pdf
 from ..sqlcompat import execute
 
 log = logging.getLogger("pyrolysis.reports")
@@ -167,6 +166,24 @@ def sales_gst_summary(conn, from_date: Any, to_date: Any) -> list[dict]:
       {where}
       ORDER BY invoice_date DESC, invoice_number DESC
     """, params))
+
+
+@router.get("/gst-sales/export/pdf")
+def gst_sales_pdf_export(request: Request, user: CurrentUser = Depends(accountant)):
+    """exportGstSalesPdf(): every failure, settings included, answers 500."""
+    try:
+        frm, to = _range(request)
+        with connection() as conn:
+            report = sales_gst_summary(conn, frm, to)
+        with connection() as conn:
+            settings = node_rows(execute(conn, "SELECT setting_key, setting_value FROM settings"))
+        company = {row.get("setting_key"): row.get("setting_value") for row in settings}
+        body = gst_sales_pdf(report, company, frm, to)
+        return Response(body, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="gst_sales_{frm}_to_{to}.pdf"'})
+    except Exception:  # noqa: BLE001
+        log.exception("Export GST sales PDF error")
+        return error_response(500, "Unable to export GST sales report PDF")
 
 
 @router.get("/gst-sales")

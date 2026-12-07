@@ -9,9 +9,7 @@ controllers/invoiceController.js (Phase 3 / H5 lifecycle).
   PATCH  /api/invoices/:id/status   Accountant  {success, message, invoice} | 400 | 404 | 409
   POST   /api/invoices/:id/cancel   Accountant  {success, message, invoice[, alreadyCancelled]} | 400 | 404 | 409
   DELETE /api/invoices/:id          Admin       {success, message} | 404 | 409
-
-GET /api/invoices/:id/pdf stays in Express (pdfmake output); the proxy and
-vercel.json route only that path there.
+  GET    /api/invoices/:id/pdf      Accountant  application/pdf attachment | 404 | 500 (step 8)
 
 Lifecycle (unchanged):
   Draft      editable and deletable; temporary DRAFT-… number.
@@ -47,6 +45,8 @@ from ..jsonutil import (UNDEFINED, api_response, error_response, js_date, js_get
                         js_truthy)
 from ..money import from_paise, gst_breakdown, percent_of_paise, round2, sum_money, to_paise
 from ..sqlcompat import execute
+from ..pdf import data as pdf_data
+from ..pdf.invoice import generate_invoice_pdf
 from ..validation import clean_text
 
 log = logging.getLogger("pyrolysis.invoices")
@@ -628,3 +628,41 @@ def delete_invoice(invoice_id: str, user: CurrentUser = Depends(require_admin)):
         return api_response({"success": True, "message": "Invoice deleted"})
     except Exception:
         return _fail("Unable to delete invoice", "Invoice delete error")
+
+
+@router.get("/{invoice_id}/pdf")
+def download_invoice_pdf(invoice_id: str, user: CurrentUser = Depends(accountant)):
+    """downloadInvoicePdf(): the linked order's payment details are shown when there is one."""
+    try:
+        invoice = pdf_data.invoice_by_id(invoice_id)
+        if not invoice:
+            return error_response(404, "Invoice not found")
+        items = pdf_data.invoice_items(invoice["id"])
+        invoice_data = invoice
+        try:
+            linked = pdf_data.booking_by_invoice_id(invoice["id"])
+            if linked:
+                invoice_data = {
+                    **invoice,
+                    # A cancelled invoice stays "Cancelled" on the PDF whatever the order says.
+                    "payment_status": "Cancelled" if invoice.get("payment_status") == "Cancelled"
+                    else (linked.get("payment_status") if js_truthy(linked.get("payment_status"))
+                          else invoice.get("payment_status")),
+                    "payment_method": linked.get("payment_method") if js_truthy(linked.get("payment_method"))
+                    else invoice.get("payment_method"),
+                    "payment_reference": linked.get("payment_reference")
+                    if js_truthy(linked.get("payment_reference")) else "",
+                    "payment_amount": linked.get("payment_amount") if js_truthy(linked.get("payment_amount"))
+                    else invoice.get("total_amount"),
+                    "order_ref": linked.get("order_ref"),
+                    "product_type": linked.get("product_type"),
+                }
+        except Exception:  # noqa: BLE001 — ignored, as in Express
+            log.warning("Linked order lookup failed for invoice PDF", exc_info=True)
+        body = generate_invoice_pdf(invoice_data, items, pdf_data.settings_rows())
+        return pdf_data.pdf_attachment(body, f"{js_string(invoice.get('invoice_number'))}.pdf")
+    except Exception as err:  # noqa: BLE001
+        log.exception("Invoice PDF error")
+        if "Invoice reconciliation failed" in str(err):
+            return error_response(400, str(err))
+        return error_response(500, "Unable to generate invoice PDF")

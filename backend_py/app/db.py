@@ -6,9 +6,9 @@ Mirrors backend/config/db.js:
   • `transaction()` commits when the block finishes and rolls back when it
     raises;
   • `advisory_lock(conn, name)` takes the same transaction-scoped lock as
-    `tx.lock(name)` in Node (`pg_advisory_xact_lock(hashtext(name))`), so
-    Express and FastAPI serialise against each other on 'invoice_number' and
-    'stock' while both are live.
+    `tx.lock(name)` did in Node (`pg_advisory_xact_lock(hashtext(name))`):
+    invoice numbering and stock checks serialise on 'invoice_number' and
+    'stock' across workers and serverless instances.
 The schema is never created or changed here.
 """
 

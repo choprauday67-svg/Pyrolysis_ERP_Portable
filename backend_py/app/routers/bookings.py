@@ -12,8 +12,8 @@ controllers/bookingController.js and models/bookingModel.js (Phase 3 / C5).
   POST  /api/bookings/:id/reject          Accountant
   PATCH /api/bookings/:id/status          Accountant  Processing / Shipped / Completed / Cancelled
   GET   /api/bookings/:id                 signed in   own order, or Admin/Accountant
-(Admin passes every role check.) GET /api/bookings/:id/invoice (the PDF)
-stays in Express until the reports step.
+  GET   /api/bookings/:id/invoice         signed in   the order's invoice PDF: own order, or Admin/Accountant
+(Admin passes every role check.)
 
 Order rules (unchanged):
   Pending Payment  --buyer submits payment-->  Pending Approval (payment Pending Verification)
@@ -46,9 +46,11 @@ from ..auth import CurrentUser, get_current_user, require_roles
 from ..dates import today_local
 from ..db import advisory_lock, connection, transaction
 from ..intl import to_locale_string_en_in
+from ..pdf import data as pdf_data
+from ..pdf.invoice import generate_invoice_pdf
 from ..invoice_numbering import next_invoice_number
 from ..jsonutil import (UNDEFINED, api_response, error_response, js_get, js_number, js_parse_float, js_string,
-                        js_trim, js_truthy)
+                        js_trim, js_truthy, node_rows)
 from ..money import gst_breakdown, round2
 from ..sqlcompat import execute
 from ..stock import current_stock
@@ -807,3 +809,56 @@ def update_booking_status(booking_id: str, request: Request, user: CurrentUser =
                              else f"Status updated to {status}",
                              "booking": updated})
     return _handle(booking_id, "Status update failed", "Update status", run)
+
+
+UNITS = {"Oil": "Litre", "Pyrolysis Oil": "Litre", "Carbon Black": "kg", "Steel": "kg", "Steel Wire": "kg"}
+
+
+@router.get("/{booking_id}/invoice")
+def download_booking_invoice(booking_id: str, user: CurrentUser = Depends(get_current_user)):
+    """downloadBookingInvoice(): Admin, Accountant or the buyer who placed the order."""
+    try:
+        with connection() as conn:
+            booking = get_booking(conn, booking_id)
+        if not booking:
+            return error_response(404, "Booking not found")
+        booking = node_rows([booking])[0]
+        # As in Express: a plain role comparison (no Admin pass-through needed, Admin is listed).
+        if user.role != "Admin" and user.role != "Accountant" and booking.get("user_id") != user.id:
+            return error_response(403, "Not authorized to download this invoice")
+        if not js_truthy(booking.get("invoice_id")):
+            return error_response(404, "Invoice has not been generated for this booking yet.")
+        invoice = pdf_data.invoice_by_id(booking["invoice_id"])
+        if not invoice:
+            return error_response(404, "Linked invoice record not found")
+        items = pdf_data.invoice_items(invoice["id"])
+
+        def first(*values):
+            for v in values[:-1]:
+                if js_truthy(v):
+                    return v
+            return values[-1]
+
+        invoice_data = {
+            **invoice,
+            "payment_status": "Cancelled" if invoice.get("payment_status") == "Cancelled"
+            else first(booking.get("payment_status"), invoice.get("payment_status"), "Paid"),
+            "payment_method": first(booking.get("payment_method"), "Bank Transfer / NEFT"),
+            "payment_reference": first(booking.get("payment_reference"), ""),
+            "payment_amount": first(booking.get("payment_amount"), invoice.get("total_amount")),
+            "product_type": booking.get("product_type"),
+            "order_ref": booking.get("order_ref"),
+        }
+        product_type = booking.get("product_type")
+        enriched = []
+        for item in items:
+            desc = item.get("product_description")
+            fallback = "Litre" if (js_truthy(desc) and "oil" in js_string(desc).lower()) else "kg"
+            unit = first(item.get("unit"), UNITS.get(product_type) if isinstance(product_type, str) else None,
+                         fallback)
+            enriched.append({**item, "unit": unit})
+        body = generate_invoice_pdf(invoice_data, enriched, pdf_data.settings_rows())
+        return pdf_data.pdf_attachment(body, f"{js_string(invoice.get('invoice_number'))}.pdf")
+    except Exception:  # noqa: BLE001
+        log.exception("Download booking invoice PDF error")
+        return error_response(500, "Unable to generate invoice PDF")
