@@ -80,9 +80,9 @@ deploy. All five are additive and idempotent. Notes:
 
 ### Later improvements
 
-- Audit history for payment-detail changes; `POST /api/settings/bulk` can
-  still write any key (Admin only), including the `BANK_*` keys without the
-  new validation.
+- Audit history for payment-detail changes. *(`POST /api/settings/bulk` no
+  longer writes payment-detail keys: fixed 2026-12-07, see "Payment (bank)
+  details".)*
 - GST sales PDF defects reproduced from Express (₹ glyph, date string,
   overlapping rows).
 - 500s that expose database messages (expenses, inventory, sales, market
@@ -134,7 +134,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     field becomes NULL and fails with a 500 (no 400 check).
   - `/api/rates` 500 bodies have no `success` field. *(Phase 6: `POST
     /api/rates` now validates; see "Phase 6: roles and rates".)*
-  - `POST /api/settings/bulk` accepts any key.
+  - `POST /api/settings/bulk` accepts any key. *(Phase 6: except the
+    payment-detail keys, refused with 400.)*
 - Unchanged on purpose in step 3: `/api/inventory` and `/api/sales` 500s
   carry the error text (database message or the JS TypeError text, e.g.
   `Cannot destructure property 'supplier_id' of 'req.body' as it is
@@ -631,6 +632,12 @@ the guarded fake database and the mock.
   `BANK_IFSC_CODE`, `COMPANY_UPI`) where those rows exist, so a cleared value
   can't show through. Existing invoices and orders are untouched (details are
   read when the PDF is drawn, so old invoices print the current details).
+- `POST /api/settings/bulk` refuses (400, nothing written) any batch that
+  contains a payment-detail key, aliases included and in any letter case
+  (`app/payment_details.SETTING_KEYS`), so the validated
+  `POST /api/settings/bank-details` is the only way to change them. Other keys
+  behave as before. No frontend uses `/bulk`. Checked on the guarded fake
+  database only.
 - No change history for these settings (only `updated_at` and a server log
   line naming the Admin). Consider an audit table if needed.
 

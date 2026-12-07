@@ -30,6 +30,16 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "branch": ("BANK_BRANCH",),
     "upi_id": ("UPI_ID", "COMPANY_UPI"),
 }
+# Every settings key above, aliases included: only POST /api/settings/bank-details
+# (validated) may write them; POST /api/settings/bulk refuses them.
+SETTING_KEYS = frozenset(k for keys in FIELDS.values() for k in keys)
+
+
+def is_payment_key(key: Any) -> bool:
+    """True for a payment-detail settings key, in any letter case or with stray spaces."""
+    return isinstance(key, str) and key.strip().upper() in SETTING_KEYS
+
+
 # Needed before buyers can pay by bank transfer.
 BANK_REQUIRED = ("account_holder", "bank_name", "account_number", "ifsc")
 

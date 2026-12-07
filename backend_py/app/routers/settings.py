@@ -5,7 +5,8 @@ getAll/get, which bookings, invoices, the dashboard and PDFs read in Node.
   GET  /api/settings         Accountant (+Admin)  {success, data: {KEY: value, …, tyre_limit, …}}
   POST /api/settings/limits  Admin  {tyre, oil, carbon}          all > 0, saved together
   POST /api/settings/prices  Admin  {oil, carbon, steel, energy?} all > 0, saved together
-  POST /api/settings/bulk    Admin  {settings: [{setting_key, setting_value}]}  one transaction
+  POST /api/settings/bulk    Admin  {settings: [{setting_key, setting_value}]}  one transaction;
+                             400 if any key is a payment-detail key (Phase 6)
   GET  /api/settings/payment-details  any signed-in user  the plant's payment details only (Phase 6)
   POST /api/settings/bank-details     Admin  {account_holder, bank_name, account_number, ifsc, branch?, upi_id?}
 Numbers are converted and written back exactly as JavaScript did
@@ -114,6 +115,9 @@ def bulk_save(request: Request, _: CurrentUser = Depends(require_admin)):
         settings = js_get(_body(request), "settings")
         if not isinstance(settings, list):
             return error_response(400, "Invalid settings format")
+        # Phase 6: bank/UPI details only through the validated POST /bank-details.
+        if any(isinstance(s, dict) and payment_details.is_payment_key(js_get(s, "setting_key")) for s in settings):
+            return error_response(400, "Bank and UPI details can only be changed in Settings → Payment details.")
         with transaction() as conn:
             for s in settings:
                 if s is None:
