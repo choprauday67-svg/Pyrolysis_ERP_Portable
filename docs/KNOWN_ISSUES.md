@@ -1,5 +1,97 @@
 # Known issues
 
+## Current status and release blockers (reviewed 2026-12-07)
+
+This section is authoritative; the phase notes below are history and say so
+where they have been overtaken. Code at `12b1084` (`phase-1-security`, not
+pushed). Production still runs the September 2026 deployment (Express,
+pre-Phase 1).
+
+### Database migrations
+
+| Migration | What the code needs it for | `staging-phase0` | Production |
+|---|---|---|---|
+| 001 security | `users.token_version` read on **every** authenticated request; `auth_attempts` on every sign-in and registration | applied (verified 2026-12-07) | **not recorded as applied**, assume missing |
+| 002 `strftime()` | monthly reports, Excel export | applied (functions present) | old startup code created identical copies; re-running is harmless |
+| 003 business rules | orders (`billing_*`, `refund_due`, `booking_events`), invoice numbers (`invoice_sequences`), GST (`place_of_supply`), cancel, shipping (`sales.booking_id`) | applied 2026-12-06 | **not applied** |
+| 004 rate history | `POST /api/rates` (writes history in the same transaction), `GET /api/rates/history` (rates screen, dashboards) | applied 2026-12-07 | **not applied** |
+| 005 Zoho | only when the `ZOHO_*` keys are set (every `zoho_*` write is behind `zoho.enabled()`) | applied 2026-12-07 | **not applied** |
+
+Without 001 nobody can sign in or use the API; without 003 orders and invoice
+issuing fail. **All of 001–005 are needed in production before the Phase 6
+code goes live** (005 can technically wait for Zoho, but apply it with the
+rest). Production's actual state has not been checked (no production access
+in this phase); a read-only check of the catalog is the first step of the
+production release. Order: Neon backup branch → 001 → 002 → 003 → 004 → 005 →
+deploy. All five are additive and idempotent. Notes:
+
+- **003 seeds `invoice_sequences` from existing invoice numbers.** The old
+  production code keeps issuing `INVyyyymm-nnnn` numbers its own way until the
+  new code is live, so any invoice it issues after 003 is applied leaves the
+  counter behind and the new code's next issue fails on `invoice_number`
+  UNIQUE (500) until the counter passes it. Apply 003 in the cutover window,
+  or re-run its `INSERT INTO invoice_sequences … ON CONFLICT … GREATEST` right
+  before switching traffic.
+- 003 re-creates `bookings_user_id_fkey` as RESTRICT, which validates every
+  row: an order whose user no longer exists makes it fail (it passed on
+  staging, a copy of production from 2026-12-06). With 003 applied, the old
+  code's user delete fails for users with orders (intended).
+- 004 seeds one history row per current rate; rate changes made by the old
+  code between 004 and the deploy are not in the history (cosmetic).
+- 001 adds `token_version NOT NULL DEFAULT 0`; the old code is unaffected.
+- No `alembic_version` table anywhere; Alembic stays unstamped.
+
+### Preview blockers (before a Vercel preview is trusted)
+
+1. Vercel project settings not reviewed: framework preset/output directory
+   for `web/dist` (no `outputDirectory` in `vercel.json`; the rewrites assume
+   `/web/dist/...` is served), Node version for `npm ci`, the Python
+   function's bundle size (`reportlab`, fonts, `openpyxl`) and cold start.
+2. The preview must use the `staging-phase0` connection string, never
+   production; Preview-scoped env vars (`DATABASE_URL`, `JWT_SECRET`) not set
+   or checked yet. Leave the `ZOHO_*` keys unset.
+3. Not yet run against a real database: the Phase 6 API (rates history, order
+   screens, bank details save, Settings screen) and every write path since
+   Phase 5 (pending checks below).
+
+### Production blockers
+
+1. Migrations 001–005 on production (table above), after a Neon backup
+   branch; 003 in the cutover window.
+2. A successful preview check (blockers above and Phase 5 pending checks 1–3).
+3. Admin enters the real bank/UPI details after the deploy (none exist on
+   staging; production not checked). Until then buyers see the warning.
+4. Production env vars: strong `JWT_SECRET` (FastAPI refuses to start
+   without one), `DATABASE_URL`; `SEED_DEMO_USERS` and `MARKET_SIMULATION`
+   unset.
+5. Users holding the retired Production Employee role lose access at deploy
+   (by design); confirm nobody depends on it.
+
+### Business decisions needed
+
+- The 7 pre-Phase 2 invoices with wrong stored totals (₹13,319.50
+  understated; see below): correct, credit/debit note, or leave.
+- Whether to switch on Zoho Invoice (then: test organisation first, tax
+  groups, number prefix that cannot clash with `INVyyyymm-nnnn`).
+- Refunds are only a flag (`refund_due`); is a refund record/action needed?
+- Buyers can't cancel their own orders; keep that?
+- Invoice series per month vs per financial year.
+- Staging test data cleanup (incl. orders 138–148), and when.
+
+### Later improvements
+
+- Audit history for payment-detail changes; `POST /api/settings/bulk` can
+  still write any key (Admin only), including the `BANK_*` keys without the
+  new validation.
+- GST sales PDF defects reproduced from Express (₹ glyph, date string,
+  overlapping rows).
+- 500s that expose database messages (expenses, inventory, sales, market
+  trends); duplicate GSTIN → 500 instead of 409.
+- Order lists without paging; JS bundle over 500 kB (code splitting).
+- Remove the unserved classic `frontend/` after the preview (it still holds
+  the old hard-coded bank details).
+- Month filters on timestamp columns use UTC (see "Open: later phases").
+
 ## Phase 5: FastAPI migration (complete; final audit pending)
 
 Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
@@ -40,8 +132,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     Accountants/Admins.
   - `PUT /api/expenses/:id` writes type, amount and date as sent; a missing
     field becomes NULL and fails with a 500 (no 400 check).
-  - `/api/rates` 500 bodies have no `success` field; `POST /api/rates`
-    accepts any `product_type`/`unit_price` without validation.
+  - `/api/rates` 500 bodies have no `success` field. *(Phase 6: `POST
+    /api/rates` now validates; see "Phase 6: roles and rates".)*
   - `POST /api/settings/bulk` accepts any key.
 - Unchanged on purpose in step 3: `/api/inventory` and `/api/sales` 500s
   carry the error text (database message or the JS TypeError text, e.g.
@@ -53,11 +145,9 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
   same.
 - New Python dependency `tzdata` (time zones for `Asia/Kolkata` on Windows).
 - Step 4 (users and auth):
-  - **Sign-in, registration and every user change now need FastAPI**: with
-    it down nobody can sign in (502). Existing tokens keep working on the
-    Node routes, which still verify them.
-  - FastAPI issues all tokens; both services must keep the same
-    `JWT_SECRET` and `JWT_EXPIRES_IN`.
+  - *(Historical; Express removed in step 8.)* Sign-in, registration and user
+    changes needed FastAPI while Express still served other routes, and both
+    services shared `JWT_SECRET` / `JWT_EXPIRES_IN`.
   - Checked: 57 stubbed-database scenarios (login, throttling, register,
     me, user create/update/status/delete, session revocation by
     `token_version`) identical to the removed controllers, including the SQL
@@ -77,7 +167,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     `toLowerCase()` only for a few rare Unicode letters (e.g. `İ`), which
     `isValidEmail`-style addresses don't normally contain.
 - Step 5 (invoices):
-  - **The invoice PDF stays in Express** (pdfmake) until the reports step;
+  - *(Resolved in step 8: the PDF is drawn by FastAPI.)* **The invoice PDF
+    stayed in Express** (pdfmake) until the reports step;
     every other invoice route is FastAPI. Invoice numbering exists twice
     (`app/invoice_numbering.py`, and `services/invoiceNumbering.js` for
     bookings): both use the same counter and the same advisory lock, so they
@@ -99,11 +190,12 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     `payment_status` sets it to `Pending` (the validator defaults it); a
     non-numeric invoice id is a 500; client-sent amounts are still used for
     items without `tax_percent` (legacy callers).
-  - On Vercel the rewrite for the PDF is case-sensitive; Express matched
-    `/api/Invoices/1/PDF` too. The frontend uses lower case.
+  - *(Overtaken in step 8.)* Every `/api/*` path now goes to the Python
+    function, whose middleware matches routes case-insensitively; only the
+    `/api` prefix itself is case-sensitive on Vercel. To check on the preview.
 - Step 6 (bookings / orders):
-  - **The order invoice PDF `GET /api/bookings/:id/invoice` stays in
-    Express** with the invoice PDF; every other order route is FastAPI.
+  - *(Resolved in step 8.)* The order invoice PDF stayed in Express until
+    step 8; every other order route was FastAPI.
   - **Invoice numbering now exists only in Python** (`app/invoice_numbering.py`);
     `services/invoiceNumbering.js` and `models/ratesModel.js` were removed, so
     the step 5 note about two numbering implementations no longer applies.
@@ -132,9 +224,8 @@ Plan, contract rules and known differences: `docs/FASTAPI_MIGRATION.md`.
     (`app/intl.py`, identical on 4,033 sample values incl. rounding at 3
     decimals and lakh/crore grouping).
 - Step 7 (dashboard, analytics, reports):
-  - **Express now serves only the three PDF downloads** (invoice, order
-    invoice, GST sales report) **and `/api/market-trends`**; everything else
-    needs FastAPI.
+  - *(Resolved in step 8.)* Express served only the three PDF downloads and
+    `/api/market-trends` until step 8.
   - **Stock reconciled:** `services/inventoryService.js` was deleted;
     `app/stock.py` is the only stock calculation (dashboard and order
     shipping). It was verified identical to the Node version in steps 6
@@ -231,9 +322,10 @@ deployment). To do on a fresh Neon branch and a Vercel preview:
 2. Vercel preview: `/api/*` reaches `api/pyapi.py` (path seen by the ASGI
    app, case and trailing slash), bundle contains `backend_py/app/**` with
    the fonts, cold-start time with `reportlab`, PDF downloads (size and time
-   limits), static pages and SPA fallback, security headers. Check that the
-   Vercel project settings no longer expect a Node build/install step (no
-   `package.json` remains) — project settings were not looked at or changed.
+   limits), static pages and SPA fallback, security headers. Check the
+   Vercel project settings — not looked at or changed. *(Phase 6 update:
+   there is a Node build again, `buildCommand` `cd web && npm ci && npm run
+   build`; the repository root has no `package.json`.)*
 3. Invoice and GST PDFs opened in common viewers (Acrobat, Chrome, mobile)
    and printed; compare with the Express output on real invoices from the
    branch.
@@ -293,7 +385,8 @@ Verified on the `staging-phase0` Neon branch (PostgreSQL 18) and on local SQLite
 
 Needs `migrations/003_phase3_business_rules.sql` applied first.
 
-**Migration 003 status:** applied to the `staging-phase0` Neon branch only
+**Migration 003 status** (still current; see the table at the top):
+applied to the `staging-phase0` Neon branch only
 (2026-12-06, as the branch owner, in one transaction). No existing row changed:
 100 orders and 56 invoices before and after. `bookings_user_id_fkey` is now
 ON DELETE RESTRICT. `invoice_sequences` was seeded from existing numbers
@@ -394,7 +487,8 @@ These change the Phase 5 contract on purpose, at the owner's request:
   with the same message. `POST/PUT /api/users` no longer accept the role (400).
   Existing rows are not changed; the Admin does plant work. The classic
   frontend (`users.html`, `biz-dashboard.js`) still lists the role and its
-  dashboard; nobody can reach that dashboard any more.
+  dashboard; nobody can reach that dashboard any more. *(Phase 6: the
+  classic pages are no longer served; they redirect to the new screens.)*
 - **Accountant restricted** (financial read/write, operational read-only, no
   plant controls, no user administration). Now 403 for the Accountant:
   booking accept / reject / `PATCH status`; batch and production create and
@@ -403,15 +497,15 @@ These change the Phase 5 contract on purpose, at the owner's request:
   Still allowed: all orders and their events, payment verify / reject,
   invoices, expenses, suppliers and customers (create, edit, cancel invoices),
   reads of batches, inventory, sales, production KPIs and reports.
-  The classic pages still show some buttons the Accountant can no longer use;
-  the server answers 403 for them.
+  The new screens hide what the Accountant can't do; the server answers 403
+  regardless.
 - **Rates.** `POST /api/rates` now validates (400 for a missing body, empty
   product, unknown new product, price ≤ 0, over ₹1,00,000 or not a number;
   Express stored anything) and writes `rate_history`. New
   `GET /api/rates/history`. Needs migration
   `backend/migrations/004_phase6_rate_history.sql` (additive) on staging, then
-  production after a backup branch, **before** this code is deployed; not
-  applied anywhere yet.
+  production after a backup branch, **before** this code is deployed.
+  *(Applied to staging 2026-12-07; not to production.)*
 - **Market simulator off by default.** It runs only with
   `MARKET_SIMULATION=true`, so `commodity_prices` and the classic frontend's
   market-trends panel stay at their last values.
@@ -435,7 +529,8 @@ These change the Phase 5 contract on purpose, at the owner's request:
   `void_pending`, shown in the invoice screen). Invoice rows gain
   `zoho_invoice_id`, `zoho_contact_id`, `zoho_status`.
 - Needs `backend/migrations/005_phase6_zoho.sql` (additive) applied **before**
-  the keys are set on a deployment; not applied anywhere yet.
+  the keys are set on a deployment. *(Applied to staging 2026-12-07; not to
+  production.)*
 - **Not verified against a real Zoho account** (checked only with a fake Zoho
   in the guarded harness, 38 checks). Before switching it on in production,
   check on a Zoho test organisation: the CGST + SGST tax group and IGST taxes
@@ -504,8 +599,9 @@ the FastAPI app or the guarded fake database.**
 - **Remaining before deploying:** no `BANK_*`/`UPI_ID` settings on staging (0
   rows), so buyers will see the "not set up" warning until the Admin saves
   them; the Phase 6 API has not run against staging yet (Vercel preview is the
-  next step); production still needs a Neon backup branch, then 004 and 005,
-  before the production deploy. No `alembic_version` was created.
+  next step). *(Corrected in the 2026-12-07 review: production needs 001–005,
+  not only 004 and 005; see the table at the top.)* No `alembic_version` was
+  created.
 
 ### Payment (bank) details (2026-12-07)
 
@@ -520,8 +616,9 @@ account number, UPI format; all four bank fields together or none). Admin edits
 them in the new Settings screen (`/dashboard/settings`). Checked only against
 the guarded fake database and the mock.
 
-- **Nothing is configured in any real database yet** (not checked; the schema
-  seeds no bank rows). Until the Admin saves them, buyers see "bank details are
+- **Nothing is configured yet:** staging has no bank/UPI settings (checked
+  read-only 2026-12-07, 0 rows); production not checked; the schema seeds
+  none. Until the Admin saves them, buyers see "bank details are
   not set up yet" and unpaid invoice PDFs say "Payment details not configured".
   The Admin must enter the real details after deploying.
 - The old hard-coded values (HDFC / SBI, IFSC `HDFC0001234`, account
