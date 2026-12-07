@@ -51,14 +51,16 @@ LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "b
                     "pdf", "all", "my", "payment", "verify-payment", "reject-payment", "events", "accept", "reject",
                     "invoice", "stats", "production-kpis", "search", "profit", "daily-production", "export", "csv",
                     "monthly-profit", "excel", "product-revenue", "expenses", "gst-sales", "commodities", "price",
-                    "history", "histories", "valuation", "calculate", "health"}
+                    "history", "histories", "valuation", "calculate", "health", "zoho-sync"}
 
 CSP_REPORT_ONLY = "; ".join([
     "default-src 'self'",
-    "script-src 'self' https://cdn.jsdelivr.net",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob:",
+    # Phase 6 React build: bundled scripts and fonts; inline styles from motion;
+    # stock photos from images.unsplash.com (src/lib/media.ts).
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self' data: blob: https://images.unsplash.com",
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",

@@ -1,7 +1,8 @@
 """Vercel Python function: the whole API (FastAPI, backend_py/app).
 
-vercel.json rewrites every /api path here; the frontend is served by
-Vercel's static hosting from frontend/ (the rewrites after the /api rules).
+vercel.json rewrites every /api path here; the React frontend is built by
+vercel.json's buildCommand and served by Vercel's static hosting from
+web/dist (the rewrites after the /api rule).
 The Express function api/index.js was removed in Phase 5, step 8.
 """
 

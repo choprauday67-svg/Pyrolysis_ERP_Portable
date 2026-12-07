@@ -5,8 +5,11 @@ shadcn project structure. It talks to the unchanged FastAPI API (`/api/...`)
 and reuses the old frontend's session storage (`localStorage.token`,
 `authToken`, `user`), so both UIs can run side by side during the move.
 
-It is **not served yet**: FastAPI, Docker and Vercel still serve the classic
-frontend in `../frontend/`. See "Switching over" below.
+It is **the served frontend** since the Phase 6 switch-over: FastAPI serves
+`web/dist` (`STATIC_ROOT`), the Docker image builds it in a Node stage, and
+Vercel builds it (`vercel.json` `buildCommand`). The classic pages redirect
+(301) to their new screens. `../frontend/` is kept, unserved, until a Vercel
+preview has been checked; then it is removed.
 
 ## Run
 
@@ -102,15 +105,21 @@ Not rebuilt yet: order actions (accept, reject, verify payment, status
 changes) and placing and paying for orders. Until they are, those stay in the
 classic frontend.
 
-## Switching over (not done)
+## Switching over (done in code, not deployed)
 
-1. Rebuild the remaining classic screens (list above).
-2. Serve `web/dist` instead of `frontend/`: point `STATIC_ROOT` in
-   `backend_py/app/frontend.py` at `web/dist` (its SPA fallback to
-   `index.html` already suits React Router), copy `web/dist` in the
-   `Dockerfile`, and in `vercel.json` add a build step for `web/` and replace
-   the `/frontend/...` rewrites with a catch-all to `web/dist/index.html`
-   (keep `/api/(.*)` first).
-3. Update the Content-Security-Policy for `images.unsplash.com`, or self-host
-   the photos in `public/assets` first.
-4. Check on a Vercel preview, then remove `frontend/`.
+- `backend_py/app/frontend.py` serves `web/dist` (or `STATIC_ROOT`) with an
+  SPA fallback to `index.html`; it answers 503 when the build is missing.
+  `/invoice.html`, `/reports.html`, `/analytics.html`, `/customers.html` and
+  `/users.html` redirect (301) to `/dashboard/...`.
+- `Dockerfile` builds `web/` in a `node:22-slim` stage; `vercel.json` builds it
+  and rewrites `/assets/*` and every non-API path to `web/dist`.
+- CSP (report-only) allows `images.unsplash.com`; jsDelivr and Google Fonts are
+  no longer needed.
+- `start.bat` builds `web/dist` when it is missing.
+
+**Blocker before deploying:** order screens are not rebuilt (placing and
+paying for an order as a buyer; verify / reject payment, accept, reject and
+status changes as staff). The classic dashboard that had them is no longer
+served, so these flows are unavailable in the new site until they are built.
+
+Still to do: check a Vercel preview, then remove `frontend/`.

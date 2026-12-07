@@ -159,6 +159,9 @@ export interface Invoice {
   igst: number | string;
   total_amount: number | string;
   payment_status: InvoiceStatus | string;
+  /** Zoho Invoice link (Phase 6); absent when Zoho isn't connected. */
+  zoho_invoice_id?: string | null;
+  zoho_status?: "sent" | "paid" | "void" | "payment_pending" | "void_pending" | string | null;
   place_of_supply?: string | null;
   cancel_reason?: string | null;
   booking_id?: number | null;

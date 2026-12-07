@@ -1,18 +1,22 @@
-"""Static frontend for a long-lived server (uvicorn, Docker) — port of the
-static/SPA part of backend/server.js (Phase 5, step 8). On Vercel the same
-routing is done by vercel.json, so these routes are never reached there.
+"""Static frontend for a long-lived server (uvicorn, Docker). On Vercel the
+same routing is done by vercel.json, so these routes are never reached there.
 
-  GET /marketTrends.js   frontend/marketTrends.js (application/javascript)
-  GET /assets/...        files under frontend/assets, else 404
-  GET /...               a file under frontend/, else index.html (SPA fallback)
+Since Phase 6 this serves the React build in web/dist (`npm run build` in
+web/), or the folder named by the STATIC_ROOT environment variable.
+
+  GET /assets/...        files under the build's assets/, else 404
+  GET /<old page>.html   301 to its new portal screen (bookmarks keep working)
+  GET /...               a file under the build, else index.html (SPA fallback;
+                         React Router shows its own not-found page)
   GET /api/...           never served from here (the Express-style 404)
 
-Dot-files are never served (serve-static's default), and paths cannot
-leave frontend/.
+Dot-files are never served, and paths cannot leave the build folder. If the
+build is missing, pages answer 503 with a short explanation.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -21,7 +25,17 @@ from starlette.responses import FileResponse, RedirectResponse, Response
 from .config import REPO_ROOT
 from .errors import express_not_found_html
 
-STATIC_ROOT = REPO_ROOT / "frontend"
+STATIC_ROOT = Path(os.environ["STATIC_ROOT"]).resolve() if os.environ.get("STATIC_ROOT") else REPO_ROOT / "web" / "dist"
+
+# The classic frontend's pages, now screens of the React portal.
+CLASSIC_REDIRECTS = {
+    "/invoice.html": "/dashboard/invoices",
+    "/reports.html": "/dashboard/reports",
+    "/analytics.html": "/dashboard/analytics",
+    "/customers.html": "/dashboard/customers",
+    "/users.html": "/dashboard/users",
+    "/index.html": "/",
+}
 router = APIRouter()
 
 
@@ -54,9 +68,12 @@ def frontend(full_path: str, request: Request):
     path = request.scope.get("state", {}).get("original_url", request.url.path).split("?", 1)[0]
     if path.startswith("/api/"):
         return _not_found(request)
-    if path == "/marketTrends.js":
-        target = STATIC_ROOT / "marketTrends.js"
-        return _file(target, "application/javascript; charset=utf-8") if target.is_file() else _not_found(request)
+    if path in CLASSIC_REDIRECTS:
+        return RedirectResponse(CLASSIC_REDIRECTS[path], status_code=301)
+    index_html = STATIC_ROOT / "index.html"
+    if not index_html.is_file():
+        return Response("The web frontend is not built. Run `npm ci && npm run build` in web/.", status_code=503,
+                        media_type="text/plain; charset=utf-8")
     target = _resolve(path)
     if target is not None and target.is_file():
         return _file(target)
@@ -69,4 +86,4 @@ def frontend(full_path: str, request: Request):
             return _file(index)
     if path.startswith("/assets/"):
         return _not_found(request)
-    return _file(STATIC_ROOT / "index.html")
+    return _file(index_html)

@@ -10,6 +10,14 @@ controllers/invoiceController.js (Phase 3 / H5 lifecycle).
   POST   /api/invoices/:id/cancel   Accountant  {success, message, invoice[, alreadyCancelled]} | 400 | 404 | 409
   DELETE /api/invoices/:id          Admin       {success, message} | 404 | 409
   GET    /api/invoices/:id/pdf      Accountant  application/pdf attachment | 404 | 500 (step 8)
+  POST   /api/invoices/:id/zoho-sync Accountant {success, message, zoho_status} | 400 | 404 | 502 (Phase 6)
+
+Zoho Invoice (Phase 6, app/zoho.py, only when the ZOHO_* keys are set): an
+invoice is issued in Zoho first and takes Zoho's number; cancel voids it in
+Zoho first (502 and no change when Zoho refuses); Paid records a payment in
+Zoho after the ERP change (a failure is kept as zoho_status payment_pending
+and retried with /zoho-sync); the PDF comes from Zoho. Without the keys the
+ERP numbers and draws invoices itself.
 
 Lifecycle (unchanged):
   Draft      editable and deletable; temporary DRAFT-… number.
@@ -36,9 +44,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from .. import gst
+from .. import gst, zoho, zoho_sync
 from ..auth import CurrentUser, require_admin, require_roles
-from ..dates import is_valid_date
+from ..dates import is_valid_date, today_local
 from ..db import connection, transaction
 from ..invoice_numbering import next_invoice_number
 from ..jsonutil import (UNDEFINED, api_response, error_response, js_date, js_get, js_number, js_string, js_trim,
@@ -87,16 +95,24 @@ def _read(fn, *args):
         return fn(conn, *args)
 
 
+ZOHO_COLUMNS = ("zoho_invoice_id", "zoho_contact_id", "zoho_status")
+
+
 def create_invoice_row(conn, data: dict) -> Any:
-    """Invoice.create(): returns the new id. booking_id/order_ref default to NULL."""
-    return execute(conn, """INSERT INTO invoices
-        (invoice_number, customer_id, customer_name, gst_number, address, phone, invoice_date, taxable_amount, cgst, sgst, igst, total_amount, payment_status, booking_id, order_ref, place_of_supply)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", [
+    """Invoice.create(): returns the new id. booking_id/order_ref default to NULL.
+    The zoho_* columns (migration 005) are written only when Zoho issued it."""
+    zoho_cols = [k for k in ZOHO_COLUMNS if data.get(k)]
+    extra_cols = "".join(f", {k}" for k in zoho_cols)
+    extra_marks = ", ?" * len(zoho_cols)
+    return execute(conn, f"""INSERT INTO invoices
+        (invoice_number, customer_id, customer_name, gst_number, address, phone, invoice_date, taxable_amount, cgst, sgst, igst, total_amount, payment_status, booking_id, order_ref, place_of_supply{extra_cols})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{extra_marks})""", [
         data["invoice_number"],
         data["customer_id"] if js_truthy(data["customer_id"]) else None,
         data["customer_name"], data["gst_number"], data["address"], data["phone"], data["invoice_date"],
         data["taxable_amount"], data["cgst"], data["sgst"], data["igst"], data["total_amount"],
         data["payment_status"], data.get("booking_id"), data.get("order_ref"), data["place_of_supply"],
+        *[data[k] for k in zoho_cols],
     ])["insertId"]
 
 
@@ -406,6 +422,24 @@ def _fail(message: str, label: str):
     return error_response(500, message)
 
 
+def _zoho_items(body_items: list, normalized: list) -> list:
+    return [{**n, "product_description": js_trim(js_string(js_get(item, "product_description")))}
+            for item, n in zip(body_items, normalized)]
+
+
+def _zoho_failed(err: Exception):
+    text = str(err).rstrip()
+    return error_response(502, f"{text}{'' if text.endswith(('.', '!', '?')) else '.'} Nothing was changed in the ERP.")
+
+
+def _zoho_paid(invoice_id: Any) -> None:
+    """After a change to Paid: record the payment in Zoho (never raises)."""
+    if zoho.enabled():
+        inv = _read(_get_by_id, invoice_id)
+        if inv and inv["payment_status"] == "Paid":
+            zoho_sync.record_paid(inv, date=today_local())
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 @router.get("")
 def get_all_invoices(user: CurrentUser = Depends(accountant)):
@@ -449,22 +483,40 @@ def create_invoice(request: Request, user: CurrentUser = Depends(accountant)):
             return error_response(prepared["status"], prepared["message"])
         supply, normalized, totals = prepared["supply"], prepared["normalized"], prepared["totals"]
 
-        # Invoice and items in one transaction; a Draft gets a temporary number,
-        # an issued invoice the next number in sequence.
-        with transaction() as conn:
-            number = _draft_number() if body["payment_status"] == "Draft" else next_invoice_number(conn)
-            invoice_id = create_invoice_row(conn, {
-                "invoice_number": number,
-                "customer_id": body.get("customer_id", UNDEFINED),
-                "customer_name": body["customer_name"], "gst_number": body["gst_number"],
-                "address": body["address"], "phone": body["phone"],
-                "invoice_date": _slice10(body["invoice_date"]),
-                **totals,
-                "payment_status": body["payment_status"],
-                "place_of_supply": supply["place_of_supply"],
-            })
-            _write_items(conn, invoice_id, body["items"], normalized)
+        data = {
+            "customer_id": body.get("customer_id", UNDEFINED),
+            "customer_name": body["customer_name"], "gst_number": body["gst_number"],
+            "address": body["address"], "phone": body["phone"],
+            "invoice_date": _slice10(body["invoice_date"]),
+            **totals,
+            "payment_status": body["payment_status"],
+            "place_of_supply": supply["place_of_supply"],
+        }
+        # Zoho Invoice issues it (and numbers it) before anything is stored.
+        issued_in_zoho = {}
+        if body["payment_status"] != "Draft" and zoho.enabled():
+            try:
+                issued_in_zoho = zoho_sync.issue(data, _zoho_items(body["items"], normalized))
+            except zoho.ZohoError as err:
+                return _zoho_failed(err)
 
+        # Invoice and items in one transaction; a Draft gets a temporary number,
+        # an issued invoice the next number in sequence (or Zoho's number).
+        try:
+            with transaction() as conn:
+                if issued_in_zoho:
+                    number = issued_in_zoho["invoice_number"]
+                else:
+                    number = _draft_number() if body["payment_status"] == "Draft" else next_invoice_number(conn)
+                invoice_id = create_invoice_row(conn, {"invoice_number": number, **data, **issued_in_zoho})
+                _write_items(conn, invoice_id, body["items"], normalized)
+        except Exception:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
+            raise
+
+        if issued_in_zoho and body["payment_status"] == "Paid":
+            _zoho_paid(invoice_id)
         created = _read(_get_by_id, invoice_id)
         return api_response(_with({"success": True}, invoice=created) | {"invoice_number": number}, 201)
     except Exception:
@@ -496,30 +548,55 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
             if body["payment_status"] != invoice["payment_status"]:
                 with transaction() as conn:
                     _update_invoice_row(conn, invoice["id"], {"payment_status": body["payment_status"]})
+                if body["payment_status"] == "Paid":
+                    _zoho_paid(invoice["id"])
             return api_response({"success": True, "message": "Invoice updated"})
 
         # Draft: full edit; a non-Draft status issues it with the real number.
         supply, normalized, totals = prepared["supply"], prepared["normalized"], prepared["totals"]
+        data = {
+            "customer_id": body.get("customer_id", UNDEFINED),
+            "customer_name": body["customer_name"], "gst_number": body["gst_number"],
+            "address": body["address"], "phone": body["phone"],
+            "invoice_date": _slice10(body["invoice_date"]),
+            **totals,
+            "payment_status": body["payment_status"],
+            "place_of_supply": supply["place_of_supply"],
+        }
+        issued_in_zoho = {}
+        if body["payment_status"] != "Draft" and zoho.enabled():
+            try:
+                issued_in_zoho = zoho_sync.issue(data, _zoho_items(body["items"], normalized))
+            except zoho.ZohoError as err:
+                return _zoho_failed(err)
         issued_number = None
-        with transaction() as conn:
-            rows = execute(conn, "SELECT payment_status FROM invoices WHERE id = ?", [invoice["id"]])
-            stale = not rows or rows[0]["payment_status"] != "Draft"
-            if not stale:
-                _update_invoice_row(conn, invoice["id"], {
-                    "customer_id": body.get("customer_id", UNDEFINED),
-                    "customer_name": body["customer_name"], "gst_number": body["gst_number"],
-                    "address": body["address"], "phone": body["phone"],
-                    "invoice_date": _slice10(body["invoice_date"]),
-                    **totals,
-                    "payment_status": body["payment_status"],
-                    "place_of_supply": supply["place_of_supply"],
-                })
-                _write_items(conn, invoice["id"], body["items"], normalized)
-                if body["payment_status"] != "Draft":
-                    issued_number = next_invoice_number(conn)
-                    execute(conn, "UPDATE invoices SET invoice_number = ? WHERE id = ?", [issued_number, invoice["id"]])
+        try:
+            with transaction() as conn:
+                rows = execute(conn, "SELECT payment_status FROM invoices WHERE id = ?", [invoice["id"]])
+                stale = not rows or rows[0]["payment_status"] != "Draft"
+                if not stale:
+                    _update_invoice_row(conn, invoice["id"], data)
+                    _write_items(conn, invoice["id"], body["items"], normalized)
+                    if issued_in_zoho:
+                        issued_number = issued_in_zoho["invoice_number"]
+                        execute(conn, "UPDATE invoices SET invoice_number = ?, zoho_invoice_id = ?, "
+                                      "zoho_contact_id = ?, zoho_status = ? WHERE id = ?",
+                                [issued_number, issued_in_zoho["zoho_invoice_id"], issued_in_zoho["zoho_contact_id"],
+                                 issued_in_zoho["zoho_status"], invoice["id"]])
+                    elif body["payment_status"] != "Draft":
+                        issued_number = next_invoice_number(conn)
+                        execute(conn, "UPDATE invoices SET invoice_number = ? WHERE id = ?",
+                                [issued_number, invoice["id"]])
+        except Exception:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
+            raise
         if stale:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
             return _conflict("This invoice was issued by someone else just now. Refresh and try again.")
+        if issued_in_zoho and body["payment_status"] == "Paid":
+            _zoho_paid(invoice["id"])
 
         return api_response({
             "success": True,
@@ -543,10 +620,23 @@ def update_invoice_status(invoice_id: str, request: Request, user: CurrentUser =
         if _is_cancelled(invoice):
             return _conflict("This invoice is cancelled and can no longer be changed.", invoice)
 
+        issued_in_zoho = {}
+        if _is_draft(invoice) and zoho.enabled():
+            try:
+                issued_in_zoho = zoho_sync.issue(dict(invoice), _read(_items_of, invoice["id"]))
+            except zoho.ZohoError as err:
+                return _zoho_failed(err)
         issued_number = None
         try:
             with transaction() as conn:
-                if _is_draft(invoice):
+                if issued_in_zoho:
+                    issued_number = issued_in_zoho["invoice_number"]
+                    r = execute(conn, "UPDATE invoices SET payment_status = ?, invoice_number = ?, zoho_invoice_id = ?, "
+                                      "zoho_contact_id = ?, zoho_status = ?, updated_at = CURRENT_TIMESTAMP "
+                                      "WHERE id = ? AND payment_status = 'Draft'",
+                                [target, issued_number, issued_in_zoho["zoho_invoice_id"],
+                                 issued_in_zoho["zoho_contact_id"], issued_in_zoho["zoho_status"], invoice["id"]])
+                elif _is_draft(invoice):
                     issued_number = next_invoice_number(conn)
                     r = execute(conn, "UPDATE invoices SET payment_status = ?, invoice_number = ?, updated_at = "
                                       "CURRENT_TIMESTAMP WHERE id = ? AND payment_status = 'Draft'",
@@ -559,8 +649,16 @@ def update_invoice_status(invoice_id: str, request: Request, user: CurrentUser =
                 if r["affectedRows"] != 1:
                     raise _Stale()
         except _Stale:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
             return _conflict("This invoice was changed by someone else just now. Refresh and try again.",
                              _read(_get_by_id, invoice["id"]))
+        except Exception:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
+            raise
+        if target == "Paid":
+            _zoho_paid(invoice["id"])
         updated = _read(_get_by_id, invoice["id"])
         return api_response(_with({
             "success": True,
@@ -592,8 +690,18 @@ def cancel_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
                              f"{js_string(order['status'])}. Reject or cancel the order instead; that cancels "
                              "its invoice.", invoice)
 
+        # Void in Zoho first: if Zoho refuses, the ERP invoice stays as it is.
+        voided = False
+        if zoho.enabled() and invoice.get("zoho_invoice_id"):
+            try:
+                zoho_sync.void(invoice)
+                voided = True
+            except zoho.ZohoError as err:
+                return _zoho_failed(err)
         with transaction() as conn:
             changed = cancel_invoice_row(conn, invoice["id"], reason)
+            if voided:
+                execute(conn, "UPDATE invoices SET zoho_status = 'void' WHERE id = ?", [invoice["id"]])
         if changed != 1:
             return _conflict("This invoice was changed by someone else just now. Refresh and try again.",
                              _read(_get_by_id, invoice["id"]))
@@ -637,6 +745,12 @@ def download_invoice_pdf(invoice_id: str, user: CurrentUser = Depends(accountant
         invoice = pdf_data.invoice_by_id(invoice_id)
         if not invoice:
             return error_response(404, "Invoice not found")
+        if zoho.enabled() and invoice.get("zoho_invoice_id"):
+            try:
+                body = zoho.invoice_pdf(invoice["zoho_invoice_id"])
+                return pdf_data.pdf_attachment(body, f"{js_string(invoice.get('invoice_number'))}.pdf")
+            except zoho.ZohoError as err:
+                log.warning("Zoho PDF of invoice %s unavailable (%s); drawing it here", invoice["id"], err)
         items = pdf_data.invoice_items(invoice["id"])
         invoice_data = invoice
         try:
@@ -666,3 +780,24 @@ def download_invoice_pdf(invoice_id: str, user: CurrentUser = Depends(accountant
         if "Invoice reconciliation failed" in str(err):
             return error_response(400, str(err))
         return error_response(500, "Unable to generate invoice PDF")
+
+
+@router.post("/{invoice_id}/zoho-sync")
+def zoho_sync_invoice(invoice_id: str, user: CurrentUser = Depends(accountant)):
+    """Retries a payment or void that could not be sent to Zoho Invoice (Phase 6)."""
+    try:
+        if not zoho.enabled():
+            return error_response(400, "Zoho Invoice is not connected.")
+        invoice = _read(_get_by_id, invoice_id)
+        if not invoice:
+            return error_response(404, "Invoice not found")
+        if not invoice.get("zoho_invoice_id"):
+            return error_response(400, "This invoice was not issued in Zoho Invoice.")
+        try:
+            status = zoho_sync.retry(invoice)
+        except zoho.ZohoError as err:
+            return error_response(502, str(err))
+        return api_response({"success": True, "message": f"Zoho Invoice is up to date ({status}).",
+                             "zoho_status": status})
+    except Exception:
+        return _fail("Unable to sync the invoice with Zoho Invoice", "Zoho sync error")

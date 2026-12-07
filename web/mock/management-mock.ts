@@ -64,6 +64,8 @@ interface Inv {
   place_of_supply: string;
   cancel_reason: string | null;
   booking_id: number | null;
+  zoho_invoice_id?: string | null;
+  zoho_status?: string | null;
 }
 const invoices: Inv[] = [];
 const items: Item[] = [];
@@ -116,6 +118,11 @@ function seedInvoice(k: number, c: (typeof customers)[number], status: string, d
   seedInvoice(k, customers[c as number], st as string, daysAgo(d as number), p as string, q as number, rate as number, b as number | null, st === "Cancelled" ? "Customer cancelled the order before dispatch." : null),
 );
 invoices.sort((a, b) => b.invoice_date.localeCompare(a.invoice_date) || b.id - a.id);
+// Zoho Invoice link: the two most recent paid invoices, one with a payment that didn't reach Zoho.
+invoices.filter((x) => x.payment_status === "Paid").slice(0, 2).forEach((x, i) => {
+  x.zoho_invoice_id = `56000${i + 1}`;
+  x.zoho_status = i === 0 ? "payment_pending" : "paid";
+});
 
 const users = [
   { id: 1, name: "Admin User", email: "admin@mock.test", role: "Admin", is_active: 1, created_at: daysAgo(300) },
@@ -216,7 +223,7 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
     });
     return send(res, 201, { success: true, invoice: invoices[0], invoice_number: number }), true;
   }
-  if ((g = path.match(/^\/api\/invoices\/(\d+)(\/[a-z]+)?$/))) {
+  if ((g = path.match(/^\/api\/invoices\/(\d+)(\/[a-z-]+)?$/))) {
     if (!allow(ACC)) return deny();
     const inv = invoices.find((x) => x.id === Number(g![1]));
     const action = g[2] ?? "";
@@ -234,6 +241,11 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       }
       inv.payment_status = next;
       return send(res, 200, { success: true, message, invoice_number: inv.invoice_number }), true;
+    }
+    if (action === "/zoho-sync" && m === "POST") {
+      if (!inv.zoho_invoice_id) return bad("This invoice was not issued in Zoho Invoice.");
+      inv.zoho_status = inv.payment_status === "Cancelled" ? "void" : inv.payment_status === "Paid" ? "paid" : "sent";
+      return send(res, 200, { success: true, message: `Zoho Invoice is up to date (${inv.zoho_status}).`, zoho_status: inv.zoho_status }), true;
     }
     if (action === "/cancel" && m === "POST") {
       const reason = String((await readBody(req)).reason ?? "").trim();

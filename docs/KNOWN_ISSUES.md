@@ -418,6 +418,43 @@ These change the Phase 5 contract on purpose, at the owner's request:
 - Checked with the guarded fake-database harness (57 checks, no real database
   reachable) and in the new UI against the mock API.
 
+## Phase 6: Zoho Invoice and the new frontend
+
+- **Zoho Invoice** (`backend_py/app/zoho.py`, `zoho_sync.py`; off unless
+  `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN` and
+  `ZOHO_ORG_ID` are set). When on: every issued invoice (create, Draft → issued
+  by `PUT` or `PATCH /status`, order accept) is created in Zoho first, marked
+  sent, and stored with **Zoho's invoice number** (the ERP counter
+  `invoice_sequences` is not used); cancel voids it in Zoho first (502, no ERP
+  change if Zoho refuses); Paid records a customer payment in Zoho after the
+  ERP change; the PDF comes from Zoho (the ERP draws it if Zoho fails). Drafts
+  stay in the ERP. Reports stay on the ERP's copy.
+  New API behaviour: 502 `{success:false, message}` when Zoho refuses or is
+  unreachable; new `POST /api/invoices/:id/zoho-sync` (Accountant) retries a
+  payment or void that didn't reach Zoho (`zoho_status` `payment_pending` /
+  `void_pending`, shown in the invoice screen). Invoice rows gain
+  `zoho_invoice_id`, `zoho_contact_id`, `zoho_status`.
+- Needs `backend/migrations/005_phase6_zoho.sql` (additive) applied **before**
+  the keys are set on a deployment; not applied anywhere yet.
+- **Not verified against a real Zoho account** (checked only with a fake Zoho
+  in the guarded harness, 38 checks). Before switching it on in production,
+  check on a Zoho test organisation: the CGST + SGST tax group and IGST taxes
+  are found by percentage (`/settings/taxes` must list the group with
+  `tax_type` `tax_group` or `is_tax_group`); the state codes sent as
+  `place_of_supply` (`ZOHO_STATE` in `zoho.py`, e.g. MP, MH, UP); the PDF
+  download; that Zoho's invoice-number prefix differs from the ERP's
+  `INVyyyymm-nnnn` series (a clash fails with 500 and the Zoho invoice is
+  voided); totals match (a difference over ₹1 is refused, smaller rounding
+  differences are logged).
+- A Paid invoice moved back to Pending/Overdue keeps its payment in Zoho
+  (delete it there). An order cancelled after acceptance voids its invoice in
+  Zoho after the ERP change; a failure is kept as `void_pending`.
+- **New frontend served.** FastAPI, Docker and Vercel serve `web/dist`; the
+  classic pages redirect to the new screens. **Order screens are not rebuilt
+  yet** (buyer ordering and payment, staff verify / reject payment, accept,
+  reject, status changes), so those flows are unavailable in the new site:
+  a blocker for deploying this phase.
+
 ## Open: later phases
 
 - Month filters on `invoices.invoice_date` (a timestamp) still use the database

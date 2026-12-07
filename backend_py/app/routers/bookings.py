@@ -41,7 +41,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from .. import gst
+from .. import gst, zoho, zoho_sync
 from ..auth import CurrentUser, get_current_user, require_admin, require_roles
 from ..dates import today_local
 from ..db import advisory_lock, connection, transaction
@@ -266,6 +266,8 @@ def _close_before_shipping(booking, new_status: str, reason: str, actor_id) -> N
             ref = booking["order_ref"] if js_truthy(booking["order_ref"]) else booking["id"]
             cancel_invoice_row(conn, booking["invoice_id"],
                                f"Order {js_string(ref)} {new_status.lower()}: {reason}")
+    if js_truthy(booking["invoice_id"]) and zoho.enabled():
+        zoho_sync.void_after_cancel(booking["invoice_id"])  # never raises; void_pending on failure
 
 
 def _company_state_code() -> str:
@@ -619,36 +621,44 @@ def accept_booking(booking_id: str, user: CurrentUser = Depends(require_admin)):
                 customer_id = cust[0]["id"]
 
         product = booking["product_type"]
+        invoice_data = {
+            "customer_id": customer_id,
+            "customer_name": next((v for v in (booking["billing_name"], booking["customer_name"])
+                                   if js_truthy(v)), "Valued Buyer"),
+            "gst_number": booking["billing_gstin"] if js_truthy(booking["billing_gstin"])
+            else "URP (Unregistered / Plant Booking)",
+            "address": next((v for v in (booking["billing_address"], booking["delivery_address"])
+                             if js_truthy(v)), "Plant Gate Dispatch, Antri, Gwalior"),
+            "phone": "Contact On File",
+            "invoice_date": today_local(),
+            "taxable_amount": tax["taxable"], "cgst": tax["cgst"], "sgst": tax["sgst"], "igst": tax["igst"],
+            "total_amount": tax["total"],
+            "payment_status": "Paid",
+            "booking_id": booking["id"],
+            "order_ref": booking["order_ref"] if js_truthy(booking["order_ref"]) else None,
+            "place_of_supply": gst.place_of_supply(buyer_code),
+        }
+        item_data = {
+            "product_description": f"{js_string(product)} (Recovered Secondary Commodity)",
+            "quantity": _safe_number(booking["quantity"]),
+            "rate": _safe_number(booking["unit_price"]),
+            "taxable_amount": tax["taxable"], "cgst": tax["cgst"], "sgst": tax["sgst"], "igst": tax["igst"],
+            "total_amount": tax["total"],
+            "hsn_code": HSN.get(product, "3811") if isinstance(product, str) else "3811",
+            "unit": UNITS.get(product, "units") if isinstance(product, str) else "units",
+        }
+        # Zoho Invoice issues and numbers it first (Phase 6, only when connected).
+        issued_in_zoho = {}
+        if zoho.enabled():
+            try:
+                issued_in_zoho = zoho_sync.issue(invoice_data, [item_data])
+            except zoho.ZohoError as err:
+                return error_response(502, f"{str(err).rstrip('. ')}. The order was not accepted.")
         try:
             with transaction() as conn:
-                number = next_invoice_number(conn)
-                invoice_id = create_invoice_row(conn, {
-                    "invoice_number": number,
-                    "customer_id": customer_id,
-                    "customer_name": next((v for v in (booking["billing_name"], booking["customer_name"])
-                                           if js_truthy(v)), "Valued Buyer"),
-                    "gst_number": booking["billing_gstin"] if js_truthy(booking["billing_gstin"])
-                    else "URP (Unregistered / Plant Booking)",
-                    "address": next((v for v in (booking["billing_address"], booking["delivery_address"])
-                                     if js_truthy(v)), "Plant Gate Dispatch, Antri, Gwalior"),
-                    "phone": "Contact On File",
-                    "invoice_date": today_local(),
-                    "taxable_amount": tax["taxable"], "cgst": tax["cgst"], "sgst": tax["sgst"], "igst": tax["igst"],
-                    "total_amount": tax["total"],
-                    "payment_status": "Paid",
-                    "booking_id": booking["id"],
-                    "order_ref": booking["order_ref"] if js_truthy(booking["order_ref"]) else None,
-                    "place_of_supply": gst.place_of_supply(buyer_code),
-                })
-                create_item_row(conn, invoice_id, {
-                    "product_description": f"{js_string(product)} (Recovered Secondary Commodity)",
-                    "quantity": _safe_number(booking["quantity"]),
-                    "rate": _safe_number(booking["unit_price"]),
-                    "taxable_amount": tax["taxable"], "cgst": tax["cgst"], "sgst": tax["sgst"], "igst": tax["igst"],
-                    "total_amount": tax["total"],
-                    "hsn_code": HSN.get(product, "3811") if isinstance(product, str) else "3811",
-                    "unit": UNITS.get(product, "units") if isinstance(product, str) else "units",
-                })
+                number = issued_in_zoho["invoice_number"] if issued_in_zoho else next_invoice_number(conn)
+                invoice_id = create_invoice_row(conn, {"invoice_number": number, **invoice_data, **issued_in_zoho})
+                create_item_row(conn, invoice_id, item_data)
                 if _link_invoice(conn, booking_id, invoice_id, number) != 1:
                     raise AlreadyInvoiced()
                 _log_event(conn, booking["id"], "accept", from_status=booking["status"], to_status="Accepted",
@@ -656,14 +666,23 @@ def accept_booking(booking_id: str, user: CurrentUser = Depends(require_admin)):
                            note=f"Invoice {number}")
         except AlreadyInvoiced:
             # Rolled back. Another request may have invoiced it (idempotent), or the order changed.
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
             current = _read(get_booking, booking_id)
             existing = _read(get_invoice, current["invoice_id"]) if current and js_truthy(current["invoice_id"]) \
                 else None
             if existing:
                 return _already_invoiced(existing, current)
             return _conflict(STALE_MESSAGE, current)
+        except Exception:
+            if issued_in_zoho:
+                zoho.void_quietly(issued_in_zoho["zoho_invoice_id"])
+            raise
 
         created = _read(get_invoice, invoice_id)
+        if issued_in_zoho and created:  # the order is paid: record it in Zoho (never raises)
+            zoho_sync.record_paid(created, booking["payment_method"], booking["payment_reference"])
+            created = _read(get_invoice, invoice_id)
         updated = _read(get_booking, booking_id)
         payload: dict = {"success": True,
                          "message": f"Order accepted and GST Tax Invoice {number} generated successfully!"}

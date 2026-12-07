@@ -6,7 +6,7 @@
  * computes the stored amounts from tax_percent and the buyer's GSTIN state.
  */
 import { motion } from "motion/react";
-import { Ban, Clock, FileDown, FilePlus2, Plus, Receipt, Send, Trash2, Wallet } from "lucide-react";
+import { Ban, Clock, FileDown, FilePlus2, Plus, Receipt, RefreshCw, Send, Trash2, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -163,6 +163,23 @@ export function InvoicesView() {
 
 /* ── Details and actions ───────────────────────────────────────────────────── */
 
+const ZOHO_LABEL: Record<string, string> = {
+  sent: "In Zoho Invoice",
+  paid: "Paid in Zoho Invoice",
+  void: "Voided in Zoho Invoice",
+  payment_pending: "Zoho payment pending",
+  void_pending: "Zoho void pending",
+};
+
+function ZohoBadge({ status }: { status?: string | null }) {
+  const pending = status === "payment_pending" || status === "void_pending";
+  return (
+    <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", pending ? "bg-amber-soft text-amber-ink" : "bg-brand-soft text-brand-ink")}>
+      {ZOHO_LABEL[status ?? "sent"] ?? "In Zoho Invoice"}
+    </span>
+  );
+}
+
 function InvoiceSheet({ id, onClose, onChanged }: { id: number | null; onClose: () => void; onChanged: () => void }) {
   const { user } = useAuth();
   const toast = useToast();
@@ -267,7 +284,26 @@ function InvoiceSheet({ id, onClose, onChanged }: { id: number | null; onClose: 
             <InvoiceBadge status={status} />
             <span className="text-sm text-muted">{dateShort(inv.invoice_date)}</span>
             {inv.booking_id ? <span className="rounded-full bg-info-soft px-2.5 py-1 text-xs font-semibold text-info">Created from order #{inv.booking_id}</span> : null}
+            {inv.zoho_invoice_id ? <ZohoBadge status={inv.zoho_status} /> : null}
           </div>
+
+          {inv.zoho_invoice_id && (inv.zoho_status === "payment_pending" || inv.zoho_status === "void_pending") && (
+            <div className="flex flex-col gap-3 rounded-2xl bg-amber-soft p-4 text-sm text-amber-ink sm:flex-row sm:items-center sm:justify-between">
+              <p>
+                {inv.zoho_status === "payment_pending"
+                  ? "The payment is recorded here but didn’t reach Zoho Invoice."
+                  : "The invoice is cancelled here but wasn’t voided in Zoho Invoice."}
+              </p>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => run(() => api(`/api/invoices/${inv.id}/zoho-sync`, { method: "POST" }), "Zoho Invoice is up to date")}
+              >
+                <RefreshCw aria-hidden />
+                Retry in Zoho
+              </Button>
+            </div>
+          )}
 
           {issued && (
             <div className="flex flex-col gap-2 rounded-2xl bg-navy/[0.04] p-4 sm:flex-row sm:items-center sm:justify-between">

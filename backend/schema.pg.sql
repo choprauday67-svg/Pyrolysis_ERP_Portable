@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS customers (
     gst_number TEXT        NOT NULL UNIQUE,
     address    TEXT        NOT NULL,
     phone      TEXT,
+    zoho_contact_id TEXT,                       -- Zoho Invoice contact (migration 005)
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -119,6 +120,9 @@ CREATE TABLE IF NOT EXISTS invoices (
     place_of_supply TEXT,
     cancelled_at   TIMESTAMPTZ,
     cancel_reason  TEXT,
+    zoho_invoice_id TEXT,                        -- Zoho Invoice link (migration 005)
+    zoho_contact_id TEXT,
+    zoho_status     TEXT,                        -- sent | paid | void | payment_pending | void_pending
     created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
@@ -126,6 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_invoices_date     ON invoices(invoice_date);
 CREATE INDEX IF NOT EXISTS idx_invoices_status   ON invoices(payment_status);
 CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
 CREATE INDEX IF NOT EXISTS idx_invoices_booking  ON invoices(booking_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_zoho_id ON invoices(zoho_invoice_id) WHERE zoho_invoice_id IS NOT NULL;
 
 -- ── 5. Invoice Items ─────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS invoice_items (
