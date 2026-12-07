@@ -11,6 +11,7 @@ RUN npm run build
 # 2. API + static files.
 FROM python:3.11-slim
 WORKDIR /srv
+COPY requirements.txt ./requirements.txt
 COPY backend_py/requirements.txt ./backend_py/requirements.txt
 RUN pip install --no-cache-dir -r backend_py/requirements.txt
 COPY backend_py/app/ ./backend_py/app/

@@ -1,21 +1,3 @@
-# Runtime dependencies of the FastAPI service (also installed on Vercel through
-# the root requirements.txt). Pinned to the versions verified in Phase 5.
-fastapi==0.165.2
-pydantic==2.14.4
-SQLAlchemy==2.0.59
-alembic==1.20.1
-psycopg[binary]==3.3.9
-PyJWT==2.15.1
-python-dotenv==1.2.4
-uvicorn==0.55.0
-# IANA time zones for zoneinfo (Windows has no system database)
-tzdata==2025.3
-# Password hashes (compatible with bcryptjs $2a$/$2b$, 72-byte rule handled in app/security.py)
-bcrypt==5.0.0
-# Excel export of the monthly profit report (replaces exceljs, Phase 5 step 7)
-openpyxl==3.1.5
-# PDF output (invoice, booking invoice and GST sales report PDFs; replaces
-# pdfmake and pdfkit, Phase 5 step 8)
-reportlab==5.1.3
-# Zoho Invoice API client (app/zoho.py, Phase 6); also used by FastAPI's TestClient
-httpx==0.29.0
+# Runtime dependencies of the FastAPI service: the pinned list is the root
+# requirements.txt (Vercel reads it there and does not follow -r includes).
+-r ../requirements.txt
