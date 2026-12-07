@@ -1,6 +1,7 @@
 {
   "version": 2,
   "buildCommand": "cd web && npm ci && npm run build",
+  "outputDirectory": "web/dist",
   "redirects": [
     {
       "source": "/invoice.html",
@@ -39,12 +40,8 @@
       "destination": "/api/pyapi"
     },
     {
-      "source": "/assets/(.*)",
-      "destination": "/web/dist/assets/$1"
-    },
-    {
       "source": "/((?!api/).*)",
-      "destination": "/web/dist/index.html"
+      "destination": "/index.html"
     }
   ],
   "headers": [
