@@ -71,7 +71,8 @@ React 19 + Vite + TypeScript + Tailwind v4 with the shadcn layout (`@/` = `web/s
 - Public-site copy lives in `src/lib/company.ts` (taken from the old About Us section), Unsplash photo IDs in `src/lib/media.ts`, founder photos in `public/assets`.
 - `src/components/ui/corbel-sales-dashboard.tsx` + `demo.tsx` are the 21st.dev Corbel template kept as delivered (route `/demo/corbel`); its lint warnings are the template's own. Harit Mangal screens are in `src/pages` and `src/components/dashboard`.
 - Prices shown in the new UI are the Admin-set rates (`src/components/dashboard/rates.tsx`, route `/dashboard/rates`); the simulated market prices are no longer shown.
-- Not rebuilt yet: order actions, ordering/payment, invoices, batches, reports, analytics, customers, users (linked from the portal's user menu as "Classic tools"). The serving switch (`STATIC_ROOT`, `Dockerfile`, `vercel.json`, CSP `img-src`) is listed in `web/README.md`.
+- Rebuilt classic tools: invoices, reports + plant log (Admin), analytics, customers, users (`src/components/dashboard/{invoices,reports,analytics,customers,users}.tsx`, shared pieces in `kit.tsx`; mock in `mock/management-mock.ts`). UI hides what a role can't do, but the server is the authority.
+- Not rebuilt yet: order actions and ordering/payment. The serving switch (`STATIC_ROOT`, `Dockerfile`, `vercel.json`, CSP `img-src`) is listed in `web/README.md`.
 
 ## Deployment
 - **Vercel** (production): `vercel.json` rewrites every `/api/*` path to the Python function `api/pyapi.py` (dependencies from the root `requirements.txt`, bundle includes `backend_py/app/**`) and the rest to `frontend/`, and sets security headers (CSP is report-only for now). Needs `DATABASE_URL` (Neon) and `JWT_SECRET`. The FastAPI-only setup is **not yet verified on a Vercel deployment** — check a preview first.

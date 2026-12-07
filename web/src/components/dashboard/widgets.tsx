@@ -56,7 +56,7 @@ export function Card({
       initial={{ opacity: 0, y: 18 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.05 + i * 0.05 }}
-      className={cn("glass flex flex-col rounded-[1.6rem] p-5 sm:p-6", className)}
+      className={cn("glass flex min-w-0 flex-col rounded-[1.6rem] p-5 sm:p-6", className)}
     >
       {(title || action) && (
         <div className="mb-4 flex items-center justify-between gap-3">

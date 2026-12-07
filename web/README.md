@@ -76,7 +76,12 @@ figures, spring transitions) with the brand colours and real API data.
 | `/dashboard` | Admin, Accountant | `/api/dashboard/stats`, `/api/bookings/all` |
 | `/dashboard` | Buyer | `/api/bookings/my`, `/api/rates` |
 | `/dashboard/orders` | Admin, Accountant, Buyer | all orders / my orders, filter, search, detail sheet (read-only) |
-| `/dashboard/production` | Admin, Accountant | production KPIs (read-only for the Accountant) |
+| `/dashboard/invoices` | Admin, Accountant | list, details, new invoice, issue draft, payment status, cancel with reason, PDF; delete draft: Admin |
+| `/dashboard/production` | Admin, Accountant | production KPIs; Admin also gets the plant log (batches, open batches, tyre intake, dispatch) |
+| `/dashboard/reports` | Admin, Accountant | daily production (CSV), monthly profit (Excel), GST sales (PDF), expense entry |
+| `/dashboard/analytics` | Admin, Accountant | `/api/analytics/profit`: KPIs, per-product profit, revenue share, reconciliation |
+| `/dashboard/customers` | Admin, Accountant | add, edit; delete: Admin |
+| `/dashboard/users` | Admin | add, edit, activate/deactivate, delete; retired-role accounts flagged |
 | `/dashboard/rates` | everyone signed in | `/api/rates`, `/api/rates/history`; Admin changes a rate with `POST /api/rates` |
 
 Prices shown anywhere in the new UI are the Admin-set rates (`live_rates`), the
@@ -84,15 +89,18 @@ same prices `POST /api/bookings` charges. The old simulated "market prices"
 (`/api/market-trends/*`) are no longer shown.
 
 The menu only shapes what each role sees; the server still checks every
-request. Pages without a new screen yet (invoices, reports, analytics,
-customers; users for Admin only) are linked from the user menu as "Classic
-tools" and open the old pages. They need the backend on port 5000 (`npm run
-dev`); with `npm run dev:mock` nothing serves them, so they load nothing.
+request. The main bar holds Overview, Orders, Invoices, Production and Reports
+(also the mobile bottom bar); Analytics, Customers, Rates and Users are under
+"More" in the user menu. The old "Classic tools" links are gone: every classic
+page now has a screen here. Shared pieces (side sheet, confirm dialog with an
+optional reason, toasts, form fields, authenticated downloads) are in
+`src/components/dashboard/kit.tsx`. The mock serves these endpoints from
+`mock/management-mock.ts` (in memory, same role checks; exports are small
+placeholder files).
 
 Not rebuilt yet: order actions (accept, reject, verify payment, status
-changes), placing and paying for orders, invoices and PDFs, batches, reports,
-analytics, customers and users. Until they are, the classic frontend remains
-the complete UI.
+changes) and placing and paying for orders. Until they are, those stay in the
+classic frontend.
 
 ## Switching over (not done)
 

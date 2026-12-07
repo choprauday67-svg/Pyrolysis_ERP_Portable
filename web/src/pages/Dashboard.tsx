@@ -1,9 +1,15 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ExternalLink, Factory, Home, IndianRupee, LayoutDashboard, LogOut, Package, Wrench } from "lucide-react";
+import { BarChart3, ChevronDown, Factory, FileText, Home, IndianRupee, LayoutDashboard, LogOut, Package, PieChart, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Wordmark } from "@/components/brand";
+import { AnalyticsView } from "@/components/dashboard/analytics";
+import { CustomersView } from "@/components/dashboard/customers";
+import { InvoicesView } from "@/components/dashboard/invoices";
+import { ConfirmProvider, ToastProvider } from "@/components/dashboard/kit";
 import { RatesView } from "@/components/dashboard/rates";
+import { PlantLog, ReportsView } from "@/components/dashboard/reports";
+import { UsersView } from "@/components/dashboard/users";
 import { BuyerHome, OrdersView, OverviewView, ProductionView } from "@/components/dashboard/views";
 import type { Role } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -15,6 +21,8 @@ interface NavItem {
   label: string;
   icon: typeof Home;
   element: ReactNode;
+  /** Shown in the user menu ("More") instead of the main bar. */
+  more?: boolean;
 }
 
 /**
@@ -29,8 +37,23 @@ function navFor(role: Role): NavItem[] {
       return [
         { to: "/dashboard", label: "Overview", icon: LayoutDashboard, element: <OverviewView /> },
         { to: "/dashboard/orders", label: "Orders", icon: Package, element: <OrdersView mine={false} /> },
-        { to: "/dashboard/production", label: "Production", icon: Factory, element: <ProductionView /> },
-        { to: "/dashboard/rates", label: "Rates", icon: IndianRupee, element: <RatesView /> },
+        { to: "/dashboard/invoices", label: "Invoices", icon: FileText, element: <InvoicesView /> },
+        {
+          to: "/dashboard/production",
+          label: "Production",
+          icon: Factory,
+          element: (
+            <>
+              <ProductionView />
+              {role === "Admin" && <PlantLog />}
+            </>
+          ),
+        },
+        { to: "/dashboard/reports", label: "Reports", icon: BarChart3, element: <ReportsView /> },
+        { to: "/dashboard/analytics", label: "Analytics", icon: PieChart, element: <AnalyticsView />, more: true },
+        { to: "/dashboard/customers", label: "Customers", icon: UsersRound, element: <CustomersView />, more: true },
+        { to: "/dashboard/rates", label: "Rates", icon: IndianRupee, element: <RatesView />, more: true },
+        ...(role === "Admin" ? [{ to: "/dashboard/users", label: "Users", icon: Users, element: <UsersView />, more: true }] : []),
       ];
     default:
       return [
@@ -41,24 +64,11 @@ function navFor(role: Role): NavItem[] {
   }
 }
 
-/** Pages of the classic (vanilla JS) portal that have no new screen yet. */
-function classicFor(role: Role): { href: string; label: string }[] {
-  const all = [
-    { href: "/invoice.html", label: "Invoices", roles: ["Admin", "Accountant"] },
-    { href: "/reports.html", label: "Reports", roles: ["Admin", "Accountant"] },
-    { href: "/analytics.html", label: "Analytics", roles: ["Admin", "Accountant"] },
-    { href: "/customers.html", label: "Customers", roles: ["Admin", "Accountant"] },
-    { href: "/users.html", label: "Users", roles: ["Admin"] },
-  ];
-  return all.filter((p) => p.roles.includes(role));
-}
-
-function UserMenu() {
+function UserMenu({ more }: { more: NavItem[] }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const classic = user ? classicFor(user.role) : [];
 
   useEffect(() => {
     if (!open) return;
@@ -103,22 +113,25 @@ function UserMenu() {
               <p className="truncate text-sm font-semibold text-ink">{user.name}</p>
               <p className="truncate text-xs text-faint">{user.email}</p>
             </div>
-            {classic.length > 0 && (
+            {more.length > 0 && (
               <>
-                <p className="mt-1 flex items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wider text-faint">
-                  <Wrench aria-hidden className="size-3" />
-                  Classic tools
-                </p>
-                {classic.map((c) => (
-                  <a
-                    key={c.href}
+                <p className="mt-1 px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wider text-faint">More</p>
+                {more.map((m) => (
+                  <NavLink
+                    key={m.to}
                     role="menuitem"
-                    href={c.href}
-                    className="focus-ring flex min-h-11 items-center justify-between rounded-2xl px-3 text-sm font-medium text-ink hover:bg-navy/[0.05]"
+                    to={m.to}
+                    onClick={() => setOpen(false)}
+                    className={({ isActive }) =>
+                      cn(
+                        "focus-ring flex min-h-11 items-center gap-2 rounded-2xl px-3 text-sm font-medium hover:bg-navy/[0.05]",
+                        isActive ? "bg-brand-soft text-brand-ink" : "text-ink",
+                      )
+                    }
                   >
-                    {c.label}
-                    <ExternalLink aria-hidden className="size-3.5 text-faint" />
-                  </a>
+                    <m.icon aria-hidden className="size-4 text-faint" />
+                    {m.label}
+                  </NavLink>
                 ))}
               </>
             )}
@@ -155,9 +168,13 @@ export default function Dashboard() {
   const { user } = useAuth();
   const location = useLocation();
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  const nav = navFor(user.role);
+  const all = navFor(user.role);
+  const nav = all.filter((n) => !n.more);
+  const more = all.filter((n) => n.more);
 
   return (
+    <ToastProvider>
+    <ConfirmProvider>
     <div className="mesh min-h-dvh pb-28 md:pb-10">
       <a
         href="#main"
@@ -195,13 +212,13 @@ export default function Dashboard() {
               </NavLink>
             ))}
           </nav>
-          <UserMenu />
+          <UserMenu more={more} />
         </div>
       </header>
 
       <main id="main" className="mx-auto max-w-7xl px-3 pt-8 sm:px-5">
         <Routes>
-          {nav.map((n) =>
+          {all.map((n) =>
             n.to === "/dashboard" ? (
               <Route key={n.to} index element={n.element} />
             ) : (
@@ -234,5 +251,7 @@ export default function Dashboard() {
         </div>
       </nav>
     </div>
+    </ConfirmProvider>
+    </ToastProvider>
   );
 }
