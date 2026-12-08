@@ -7,6 +7,22 @@ where they have been overtaken. Code at `12b1084` (`phase-1-security`, not
 pushed). Production still runs the September 2026 deployment (Express,
 pre-Phase 1).
 
+### Production database (2026-12-08)
+
+Done on `production` (`br-solitary-dust-aecmal5c`): backup branch
+`backup-production-pre-cleanup-20261208` (`br-spring-resonance-aejotikn`, taken
+before any change) → cleanup script (same counts as Staging: every business/user
+table 0, company settings, `live_rates`, `commodity_prices` kept, no bank/UPI rows)
+→ 001–007 applied in order as `neondb_owner` (`migration_status.py --label production`:
+all present) → M9: data-only role `prod_app` (SELECT/INSERT/UPDATE/DELETE on all tables,
+sequences, `strftime()`, default privileges for new tables; CREATE/ALTER/DROP/TRUNCATE
+refused, checked). **Still to do:** reset `prod_app`'s password in the Neon console and
+put its pooled connection string in Vercel's Production `DATABASE_URL`; create the
+client's Admin; deploy (`docs/GO_LIVE.md`). Neon branch protection is **not** on: the
+current Neon plan does not offer it (HTTP 422). The old Production deployment still
+runs on the owner role against the empty, migrated database until the new code ships.
+Staging was emptied again afterwards (no accounts).
+
 ### Staging rehearsal (2026-12-08)
 
 Done on `staging-phase0` only (Production untouched), per `docs/DATA_CLEANUP_PLAN.md`:
@@ -20,8 +36,7 @@ an existing email; created Admin id 1) → API and browser checks against Stagin
 (order → UPI/Cash payment → Accountant verify → Admin accept → first invoice
 `INV202612-0001`, ship/complete, reject + refund, dispatch at price 0, Settings UPI entry,
 payroll, permission denials; mobile 390 px and desktop 1440 px, no overflow or console errors).
-Staging now holds only the rehearsal test rows (accounts `*.rehearsal@harit.test`,
-5 orders, 2 invoices, 3 sales, 1 batch, 1 worker); run the cleanup script again to empty it.
+The rehearsal rows were removed by a second cleanup run the same day; Staging has no accounts.
 
 Payment methods (2026-12-08): buyers can pay by **UPI** or **Cash**; **Bank Transfer /
 NEFT** is offered only once all bank fields are saved (`payment_details.payment_methods`,
@@ -36,13 +51,13 @@ the plant controls are recorded at price 0.
 
 | Migration | What the code needs it for | `staging-phase0` | Production |
 |---|---|---|---|
-| 001 security | `users.token_version` read on **every** authenticated request; `auth_attempts` on every sign-in and registration | applied (verified 2026-12-07) | **not recorded as applied**, assume missing |
-| 002 `strftime()` | monthly reports, Excel export | applied (functions present) | old startup code created identical copies; re-running is harmless |
-| 003 business rules | orders (`billing_*`, `refund_due`, `booking_events`), invoice numbers (`invoice_sequences`), GST (`place_of_supply`), cancel, shipping (`sales.booking_id`) | applied 2026-12-06 | **not applied** |
-| 004 rate history | `POST /api/rates` (writes history in the same transaction), `GET /api/rates/history` (rates screen, dashboards) | applied 2026-12-07 | **not applied** |
-| 005 Zoho | only when the `ZOHO_*` keys are set (every `zoho_*` write is behind `zoho.enabled()`) | applied 2026-12-07 | **not applied** |
-| 006 workers / payroll | `/api/workers`, `/api/payroll`, salary-advance expenses (commit `b37db8e`) | applied 2026-12-08 | **not applied** |
-| 007 refunds / Zoho void failures | `POST /api/bookings/:id/refund` (audit M3); `zoho_void_failures` written only when a Zoho void fails (M8) | applied 2026-12-08 | **not applied** |
+| 001 security | `users.token_version` read on **every** authenticated request; `auth_attempts` on every sign-in and registration | applied (verified 2026-12-07) | applied 2026-12-08 |
+| 002 `strftime()` | monthly reports, Excel export | applied (functions present) | applied 2026-12-08 (replaced the old copies) |
+| 003 business rules | orders (`billing_*`, `refund_due`, `booking_events`), invoice numbers (`invoice_sequences`), GST (`place_of_supply`), cancel, shipping (`sales.booking_id`) | applied 2026-12-06 | applied 2026-12-08 |
+| 004 rate history | `POST /api/rates` (writes history in the same transaction), `GET /api/rates/history` (rates screen, dashboards) | applied 2026-12-07 | applied 2026-12-08 |
+| 005 Zoho | only when the `ZOHO_*` keys are set (every `zoho_*` write is behind `zoho.enabled()`) | applied 2026-12-07 | applied 2026-12-08 |
+| 006 workers / payroll | `/api/workers`, `/api/payroll`, salary-advance expenses (commit `b37db8e`) | applied 2026-12-08 | applied 2026-12-08 |
+| 007 refunds / Zoho void failures | `POST /api/bookings/:id/refund` (audit M3); `zoho_void_failures` written only when a Zoho void fails (M8) | applied 2026-12-08 | applied 2026-12-08 |
 
 Without 001 nobody can sign in or use the API; without 003 orders and invoice
 issuing fail. **All of 001–005 are needed in production before the Phase 6
@@ -161,10 +176,8 @@ sideways, labelled account menu). Data cleanup plan: `docs/DATA_CLEANUP_PLAN.md`
   `Pyrolysis Oil`, `Carbon Black`, `Steel`, `Steel Wire`, `Recovered Steel
   Wire`, `Scrap Steel Wire`, `Gas`, `Tyres`); a dispatch larger than stock is
   refused.
-- The Dispatch form (Plant log) sends no `price_per_unit`, which
-  `POST /api/sales` requires from an Admin, so it answers 400 (found during
-  the audit, not changed): decide whether dispatches are priced (form field)
-  or default to 0.
+- Dispatches (Plant log) are recorded at price 0: `POST /api/sales` defaults a
+  missing `price_per_unit` to 0 (owner decision 2026-12-08).
 - Sign-in limits: 5 per email per network, 20 per network, 50 per email from
   any network in 15 minutes (all overridable by environment variables).
 - Invoices without `tax_percent` are taxed at 18%; `tax_percent` still accepts

@@ -1,10 +1,12 @@
-# Data cleanup plan: Staging and Production (Staging done, Production pending)
+# Data cleanup plan: Staging and Production (done 2026-12-08)
 
 Status: **Staging rehearsal done 2026-12-08** (backup branch
 `backup-staging-pre-cleanup-20261208`, 006/007 applied, section 4 script run, Admin
 created; see `KNOWN_ISSUES.md` → Staging rehearsal). Decisions D1–D4 taken: restart
 invoice numbers, keep company settings but remove bank/UPI rows, clear market history,
-no self-service password change. **Production: nothing run yet.** Every step that writes to a database is marked
+no self-service password change. **Production done 2026-12-08** (backup branch
+`backup-production-pre-cleanup-20261208`, cleanup, 001–007, data-only role `prod_app`);
+remaining: Admin and deploy, see `docs/GO_LIVE.md`. Every step that writes to a database is marked
 **[approval]** and needs an explicit "yes" for that step and that database.
 
 Both databases hold only fake/test data (owner's statement, 2026-12-07). The goal is
