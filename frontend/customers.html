@@ -98,14 +98,14 @@
 
         customerList.innerHTML = filtered.map((customer) => `
           <tr>
-            <td><strong>${customer.name}</strong></td>
-            <td>${customer.gst_number}</td>
-            <td>${customer.phone || '-'}</td>
-            <td>${customer.address}</td>
+            <td><strong>${escapeHtml(customer.name)}</strong></td>
+            <td>${escapeHtml(customer.gst_number)}</td>
+            <td>${escapeHtml(customer.phone || '-')}</td>
+            <td>${escapeHtml(customer.address)}</td>
             <td>
               <div class="btn-row">
-                <button class="secondary small" data-action="edit" data-id="${customer.id}">Edit</button>
-                ${isAdmin ? `<button class="danger small" data-action="drop" data-id="${customer.id}">Delete</button>` : ''}
+                <button class="secondary small" data-action="edit" data-id="${escapeHtml(customer.id)}">Edit</button>
+                ${isAdmin ? `<button class="danger small" data-action="drop" data-id="${escapeHtml(customer.id)}">Delete</button>` : ''}
               </div>
             </td>
           </tr>

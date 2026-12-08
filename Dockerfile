@@ -1,18 +1,21 @@
-FROM node:20-bookworm-slim
-WORKDIR /usr/src/app
+# Pyrolysis ERP: the FastAPI backend (backend_py) also serves the React frontend (web/dist).
 
-# Install backend dependencies
-COPY backend/package*.json ./backend/
-WORKDIR /usr/src/app/backend
-RUN npm ci --only=production
+# 1. Build the web frontend.
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
 
-# Copy backend and frontend source
-WORKDIR /usr/src/app
-COPY backend/ ./backend/
-COPY frontend/ ./frontend/
-
+# 2. API + static files.
+FROM python:3.12-slim
+WORKDIR /srv
+COPY requirements.txt ./requirements.txt
+COPY backend_py/requirements.txt ./backend_py/requirements.txt
+RUN pip install --no-cache-dir -r backend_py/requirements.txt
+COPY backend_py/app/ ./backend_py/app/
+COPY --from=web /web/dist/ ./web/dist/
+WORKDIR /srv/backend_py
 EXPOSE 5000
-
-WORKDIR /usr/src/app/backend
-ENV NODE_ENV=production
-CMD ["node", "server.js"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5000", "--no-server-header"]

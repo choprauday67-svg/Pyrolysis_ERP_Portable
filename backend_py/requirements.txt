@@ -1,0 +1,3 @@
+# Runtime dependencies of the FastAPI service: the pinned list is the root
+# requirements.txt (Vercel reads it there and does not follow -r includes).
+-r ../requirements.txt

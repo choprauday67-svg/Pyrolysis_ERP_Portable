@@ -48,7 +48,7 @@
 
           <div class="grid grid-3" style="gap: 16px; margin-bottom: 20px;">
             <div>
-              <label for="user-password" id="password-label">Password (min 6 characters)</label>
+              <label for="user-password" id="password-label">Password (min 10 characters)</label>
               <input id="user-password" type="password" placeholder="••••••••" required />
               <small id="password-hint" style="color: var(--text-dim); display: none; font-size: 0.75rem;">Leave blank to keep existing password.</small>
             </div>
@@ -189,20 +189,20 @@
 
           return `
             <tr style="${!isActive ? 'opacity: 0.65;' : ''}">
-              <td>#${u.id}</td>
-              <td><strong>${u.name}</strong> ${isSelf ? '<span style="color:#1FAA6B;font-size:0.75rem;">(You)</span>' : ''}</td>
-              <td>${u.email}</td>
+              <td>#${escapeHtml(u.id)}</td>
+              <td><strong>${escapeHtml(u.name)}</strong> ${isSelf ? '<span style="color:#1FAA6B;font-size:0.75rem;">(You)</span>' : ''}</td>
+              <td>${escapeHtml(u.email)}</td>
               <td>${roleBadge}</td>
               <td>${statusPill}</td>
               <td>${u.created_at ? new Date(u.created_at).toLocaleDateString('en-IN') : '-'}</td>
               <td style="text-align: right;">
                 <div class="btn-row" style="justify-content: flex-end;">
-                  <button class="secondary small" data-action="edit" data-id="${u.id}">Edit</button>
+                  <button class="secondary small" data-action="edit" data-id="${escapeHtml(u.id)}">Edit</button>
                   ${!isSelf ? `
-                    <button class="${isActive ? 'warning' : 'secondary'} small" data-action="toggle" data-id="${u.id}" data-active="${isActive ? '1' : '0'}">
+                    <button class="${isActive ? 'warning' : 'secondary'} small" data-action="toggle" data-id="${escapeHtml(u.id)}" data-active="${isActive ? '1' : '0'}">
                       ${isActive ? 'Deactivate' : 'Activate'}
                     </button>
-                    <button class="danger small" data-action="delete" data-id="${u.id}" data-name="${u.name}">Delete</button>
+                    <button class="danger small" data-action="delete" data-id="${escapeHtml(u.id)}" data-name="${escapeHtml(u.name)}">Delete</button>
                   ` : ''}
                 </div>
               </td>
@@ -219,7 +219,7 @@
           allUsers = resp.users || [];
           renderUsers();
         } catch (err) {
-          userList.innerHTML = '<tr><td colspan="7" style="color:var(--danger);text-align:center;padding:24px;">Failed to load users: ' + err.message + '</td></tr>';
+          userList.innerHTML = '<tr><td colspan="7" style="color:var(--danger);text-align:center;padding:24px;">Failed to load users: ' + escapeHtml(err.message) + '</td></tr>';
         }
       };
 
@@ -230,7 +230,7 @@
         formTitle.textContent = '👤 Create New User Account';
         saveBtn.textContent = '➕ Create Account';
         passwordInput.required = true;
-        passwordLabel.textContent = 'Password (min 6 characters)';
+        passwordLabel.textContent = 'Password (min 10 characters)';
         passwordHint.style.display = 'none';
         cancelBtn.style.display = 'none';
       };

@@ -249,11 +249,11 @@ async function hijackDashboard(mainContent) {
             </div>
             <div class="erp-kpi-card">
                 <div class="erp-kpi-title">
-                    <span>Total Invoice Revenue</span>
+                    <span>Net Sales (excl. GST)</span>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D98C2B" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
                 </div>
                 <div id="kpi-revenue" class="erp-kpi-value" style="color: #fbbf24;">Loading...</div>
-                <div class="erp-kpi-sub">Cumulative billed revenue</div>
+                <div id="kpi-revenue-sub" class="erp-kpi-sub">Issued invoices, paid or not</div>
             </div>
             <div class="erp-kpi-card">
                 <div class="erp-kpi-title">
@@ -524,7 +524,7 @@ function setupInteractions() {
                         invList.slice(0, 4).forEach(i => {
                             html += `
                                 <a href="/invoice.html" style="display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 0.76rem;">
-                                    <span><strong>${i.invoice_number}</strong> <small style="color: var(--text-dim)">(${i.customer_name || 'Client'})</small></span>
+                                    <span><strong>${escapeHtml(i.invoice_number)}</strong> <small style="color: var(--text-dim)">(${escapeHtml(i.customer_name || 'Client')})</small></span>
                                     <strong style="color: var(--brand-amber)">₹${Number(i.total_amount || 0).toLocaleString('en-IN')}</strong>
                                 </a>
                             `;
@@ -532,8 +532,8 @@ function setupInteractions() {
                         batchList.slice(0, 4).forEach(b => {
                             html += `
                                 <a href="/reports.html#factory-logs" style="display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 0.76rem;">
-                                    <span><strong>${b.batch_number}</strong> <small style="color: var(--text-dim)">(${b.status})</small></span>
-                                    <strong style="color: var(--brand-green);">${b.input_tyres} kg</strong>
+                                    <span><strong>${escapeHtml(b.batch_number)}</strong> <small style="color: var(--text-dim)">(${escapeHtml(b.status)})</small></span>
+                                    <strong style="color: var(--brand-green);">${escapeHtml(b.input_tyres)} kg</strong>
                                 </a>
                             `;
                         });
@@ -607,8 +607,8 @@ async function loadDashboardData() {
                     <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 6px; padding: 6px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <span style="font-size: 0.95rem;">⚠️</span>
-                            <span style="background: rgba(239, 68, 68, 0.2); color: #fca5a5; font-size: 0.68rem; font-weight: 700; padding: 1px 5px; border-radius: 3px; text-transform: uppercase;">${a.type}</span>
-                            <span style="font-size: 0.78rem; color: #f1f5f9; font-weight: 500;">${a.message}</span>
+                            <span style="background: rgba(239, 68, 68, 0.2); color: #fca5a5; font-size: 0.68rem; font-weight: 700; padding: 1px 5px; border-radius: 3px; text-transform: uppercase;">${escapeHtml(a.type)}</span>
+                            <span style="font-size: 0.78rem; color: #f1f5f9; font-weight: 500;">${escapeHtml(a.message)}</span>
                         </div>
                         <a href="${window.bizHelpers.getAlertAction(a).href}" class="btn small" style="background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15); text-decoration: none; font-size: 0.72rem; padding: 2px 8px; border-radius: 4px; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
                             ${window.bizHelpers.getAlertAction(a).label} &rarr;
@@ -620,7 +620,7 @@ async function loadDashboardData() {
             if (notifPanel) {
                 notifPanel.innerHTML = stats.alerts.list.map(a => `
                     <div style="padding: 8px 10px; border-bottom: 1px solid var(--border);">
-                        <div style="margin-bottom: 4px; font-size: 0.78rem;"><strong style="color: var(--danger);">${a.type}</strong>: ${a.message}</div>
+                        <div style="margin-bottom: 4px; font-size: 0.78rem;"><strong style="color: var(--danger);">${escapeHtml(a.type)}</strong>: ${escapeHtml(a.message)}</div>
                         <a href="${window.bizHelpers.getAlertAction(a).href}" style="padding: 2px 8px; font-size: 0.72rem; text-decoration: none; background: var(--accent); color: white; border-radius: 4px;">${window.bizHelpers.getAlertAction(a).label}</a>
                     </div>
                 `).join('');
@@ -640,6 +640,11 @@ async function loadDashboardData() {
         if (ptEl) ptEl.textContent = `${batchesToday} Batches`;
         if (ayEl) ayEl.textContent = `${kpis?.allTime?.avgYield || 0}%`;
         if (revEl) revEl.textContent = `₹ ${Number(stats?.summary?.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const revSubEl = document.getElementById('kpi-revenue-sub');
+        if (revSubEl && stats?.summary?.grossBilled !== undefined) {
+            const inr = (v) => `₹ ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            revSubEl.textContent = `Gross billed (incl. GST) ${inr(stats.summary.grossBilled)} · Receivables ${inr(stats.summary.receivables)}`;
+        }
         if (profEl) profEl.textContent = `₹ ${Number(stats?.summary?.netProfit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
         // 3. Material Stock KPI Cards (4 Cards)
@@ -664,7 +669,7 @@ async function loadDashboardData() {
             if (stats && stats.strategy && stats.strategy.topBuyers && stats.strategy.topBuyers.length > 0) {
                 custContainer.innerHTML = stats.strategy.topBuyers.slice(0, 4).map(b => `
                     <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 0.76rem;">
-                        <span style="color: #e2e8f0; font-weight: 500;">${b.buyer}</span>
+                        <span style="color: #e2e8f0; font-weight: 500;">${escapeHtml(b.buyer)}</span>
                         <strong style="color: var(--success);">₹${Number(b.total_profit || 0).toLocaleString('en-IN')}</strong>
                     </div>
                 `).join('');
@@ -733,10 +738,10 @@ async function loadDashboardData() {
                 } else {
                     recentContainer.innerHTML = activities.map(a => `
                         <div style="padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.04); display: flex; align-items: center; gap: 6px; font-size: 0.74rem;">
-                            <span style="font-size: 0.64rem; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,0.06); color: ${a.color};">${a.tag}</span>
+                            <span style="font-size: 0.64rem; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,0.06); color: ${a.color};">${escapeHtml(a.tag)}</span>
                             <div style="flex: 1; min-width: 0;">
-                                <div style="color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${a.text}</div>
-                                <div style="font-size: 0.66rem; color: var(--text-secondary);">${a.date}</div>
+                                <div style="color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(a.text)}</div>
+                                <div style="font-size: 0.66rem; color: var(--text-secondary);">${escapeHtml(a.date)}</div>
                             </div>
                         </div>
                     `).join('');
@@ -869,11 +874,11 @@ function renderAdminOrdersTable() {
         } else if (o.payment_status === 'Paid' || o.payment_status === 'Success') {
             payBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(31,170,107,0.18); color: #34d399; border: 1px solid rgba(31,170,107,0.4); white-space: nowrap;">Paid</span>`;
         } else if (o.payment_status === 'Failed' || o.payment_status === 'Refunded') {
-            payBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap;">${o.payment_status}</span>`;
+            payBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap;">${escapeHtml(o.payment_status)}</span>`;
         }
 
         // Order status badge
-        let statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; background: rgba(148,163,184,0.15); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.3); white-space: nowrap;">${o.status}</span>`;
+        let statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; background: rgba(148,163,184,0.15); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.3); white-space: nowrap;">${escapeHtml(o.status)}</span>`;
         if (o.status === 'Accepted' || o.status === 'Processing') {
             statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(31,170,107,0.15); color: #34d399; border: 1px solid rgba(31,170,107,0.3); white-space: nowrap;">Accepted</span>`;
         } else if (o.status === 'Shipped') {
@@ -881,7 +886,7 @@ function renderAdminOrdersTable() {
         } else if (o.status === 'Completed') {
             statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(31,170,107,0.3); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.6); white-space: nowrap;">Completed</span>`;
         } else if (o.status === 'Rejected' || o.status === 'Cancelled') {
-            statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap;">${o.status}</span>`;
+            statusBadge = `<span style="padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap;">${escapeHtml(o.status)}</span>`;
         }
 
         // Action buttons
@@ -889,43 +894,48 @@ function renderAdminOrdersTable() {
 
         // 1. Primary contextual action button
         if (o.payment_status === 'Pending Verification') {
-            actionBtns.push(`<button class="btn small btn-verify-pay" data-id="${o.id}" data-ref="${orderRef}" data-utr="${o.payment_reference || ''}" style="background: var(--brand-amber); color: #000; font-weight: 700; border: none; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Verify</button>`);
+            actionBtns.push(`<button class="btn small btn-verify-pay" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" data-utr="${escapeHtml(o.payment_reference || '')}" style="background: var(--brand-amber); color: #000; font-weight: 700; border: none; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Verify</button>`);
         } else if ((o.payment_status === 'Paid' || o.payment_status === 'Success') && (o.status === 'Pending Approval' || o.status === 'Pending Payment')) {
-            actionBtns.push(`<button class="btn small btn-accept-order" data-id="${o.id}" data-ref="${orderRef}" style="background: var(--brand-green); color: #fff; font-weight: 700; border: none; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Accept</button>`);
+            actionBtns.push(`<button class="btn small btn-accept-order" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" style="background: var(--brand-green); color: #fff; font-weight: 700; border: none; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Accept</button>`);
         } else if (o.status === 'Accepted' || o.status === 'Processing') {
-            actionBtns.push(`<button class="btn small btn-ship-order" data-id="${o.id}" style="background: rgba(31,170,107,0.2); color: #34d399; border: 1px solid rgba(31,170,107,0.4); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Ship</button>`);
+            actionBtns.push(`<button class="btn small btn-ship-order" data-id="${escapeHtml(o.id)}" style="background: rgba(31,170,107,0.2); color: #34d399; border: 1px solid rgba(31,170,107,0.4); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Ship</button>`);
         } else if (o.status === 'Shipped') {
-            actionBtns.push(`<button class="btn small btn-complete-order" data-id="${o.id}" style="background: rgba(31,170,107,0.3); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.6); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Complete</button>`);
+            actionBtns.push(`<button class="btn small btn-complete-order" data-id="${escapeHtml(o.id)}" style="background: rgba(31,170,107,0.3); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.6); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✓ Complete</button>`);
+        }
+
+        if (o.payment_status === 'Pending Verification') {
+            actionBtns.push(`<button class="btn small btn-reject-pay" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" title="Payment not received: ask the buyer to pay again" style="background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.25); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">✕ Payment</button>`);
         }
 
         // 2. Details button (opens modal)
-        actionBtns.push(`<button class="btn small btn-view-order-details" data-id="${o.id}" style="background: rgba(255,255,255,0.08); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.15); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Details</button>`);
+        actionBtns.push(`<button class="btn small btn-view-order-details" data-id="${escapeHtml(o.id)}" style="background: rgba(255,255,255,0.08); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.15); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Details</button>`);
 
         // 3. Download PDF invoice button
         if (o.invoice_id) {
-            actionBtns.push(`<button class="btn small btn-download-inv" data-id="${o.id}" data-num="${o.invoice_number || 'INV'}" style="background: rgba(255,255,255,0.06); color: #fff; border: 1px solid rgba(255,255,255,0.12); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;" title="Download GST Tax Invoice PDF">PDF</button>`);
+            actionBtns.push(`<button class="btn small btn-download-inv" data-id="${escapeHtml(o.id)}" data-num="${escapeHtml(o.invoice_number || 'INV')}" style="background: rgba(255,255,255,0.06); color: #fff; border: 1px solid rgba(255,255,255,0.12); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;" title="Download GST Tax Invoice PDF">PDF</button>`);
         }
 
         // 4. Reject button
-        if (o.status !== 'Completed' && o.status !== 'Cancelled' && o.status !== 'Rejected') {
-            actionBtns.push(`<button class="btn small btn-reject-order" data-id="${o.id}" data-ref="${orderRef}" style="background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.25); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Reject</button>`);
+        // Orders can be rejected / cancelled only before they ship (Phase 3 / C5).
+        if (['Pending Payment', 'Pending Approval', 'Accepted', 'Processing'].includes(o.status)) {
+            actionBtns.push(`<button class="btn small btn-reject-order" data-id="${escapeHtml(o.id)}" data-ref="${escapeHtml(orderRef)}" style="background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.25); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; line-height: 1.2;">Reject</button>`);
         }
 
         return `
             <tr>
                 <td>
-                    <a href="javascript:void(0);" class="order-ref-link" data-id="${o.id}" style="color: var(--brand-amber); font-weight: 700; text-decoration: none; border-bottom: 1px dashed rgba(217,140,43,0.4); display: inline-block;">${orderRef}</a>
-                    <div style="font-size: 0.68rem; color: #94a3b8; margin-top: 1px;">${placedDateStr}</div>
-                    ${o.invoice_number ? `<div style="font-size: 0.68rem; color: #34d399; margin-top: 1px;">Inv: ${o.invoice_number}</div>` : ''}
+                    <a href="javascript:void(0);" class="order-ref-link" data-id="${escapeHtml(o.id)}" style="color: var(--brand-amber); font-weight: 700; text-decoration: none; border-bottom: 1px dashed rgba(217,140,43,0.4); display: inline-block;">${escapeHtml(orderRef)}</a>
+                    <div style="font-size: 0.68rem; color: #94a3b8; margin-top: 1px;">${escapeHtml(placedDateStr)}</div>
+                    ${o.invoice_number ? `<div style="font-size: 0.68rem; color: #34d399; margin-top: 1px;">Inv: ${escapeHtml(o.invoice_number)}</div>` : ''}
                 </td>
                 <td>
-                    <strong style="color: #ffffff; display: block; font-size: 0.82rem;">${o.customer_name || 'Buyer'}</strong>
-                    <span style="font-size: 0.72rem; color: #94a3b8;">${o.buyer_email || o.customer_email || ''}</span>
-                    ${o.delivery_address ? `<div style="font-size: 0.68rem; color: #64748b; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;">📍 ${o.delivery_address}</div>` : ''}
+                    <strong style="color: #ffffff; display: block; font-size: 0.82rem;">${escapeHtml(o.customer_name || 'Buyer')}</strong>
+                    <span style="font-size: 0.72rem; color: #94a3b8;">${escapeHtml(o.buyer_email || o.customer_email || '')}</span>
+                    ${o.delivery_address ? `<div style="font-size: 0.68rem; color: #64748b; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;">📍 ${escapeHtml(o.delivery_address)}</div>` : ''}
                 </td>
                 <td>
-                    <strong style="color: #fff; font-size: 0.8rem;">${o.product_type}</strong>
-                    <div style="font-size: 0.72rem; color: #cbd5e1; margin-top: 1px;">${Number(o.quantity).toLocaleString('en-IN')} ${unit} @ ₹${Number(o.unit_price || 0).toFixed(2)}</div>
+                    <strong style="color: #fff; font-size: 0.8rem;">${escapeHtml(o.product_type)}</strong>
+                    <div style="font-size: 0.72rem; color: #cbd5e1; margin-top: 1px;">${Number(o.quantity).toLocaleString('en-IN')} ${escapeHtml(unit)} @ ₹${Number(o.unit_price || 0).toFixed(2)}</div>
                 </td>
                 <td>
                     <div style="font-size: 0.7rem; color: #94a3b8;">Taxable: ₹${taxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
@@ -934,11 +944,12 @@ function renderAdminOrdersTable() {
                 </td>
                 <td>
                     ${payBadge}
-                    ${o.payment_reference ? `<div style="font-size: 0.68rem; color: #cbd5e1; margin-top: 2px;">Ref: <code>${o.payment_reference}</code></div>` : ''}
+                    ${o.payment_reference ? `<div style="font-size: 0.68rem; color: #cbd5e1; margin-top: 2px;">Ref: <code>${escapeHtml(o.payment_reference)}</code></div>` : ''}
                 </td>
                 <td>
                     ${statusBadge}
-                    ${o.rejection_reason ? `<div style="font-size: 0.68rem; color: #fca5a5; margin-top: 1px;">Reason: ${o.rejection_reason}</div>` : ''}
+                    ${Number(o.refund_due) ? `<div style="margin-top: 2px;"><span style="padding: 1px 5px; border-radius: 4px; font-size: 0.66rem; font-weight: 700; background: rgba(251,191,36,0.15); color: #fbbf24; border: 1px solid rgba(251,191,36,0.35);">Refund due</span></div>` : ''}
+                    ${o.rejection_reason ? `<div style="font-size: 0.68rem; color: #fca5a5; margin-top: 1px;">Reason: ${escapeHtml(o.rejection_reason)}</div>` : ''}
                 </td>
                 <td style="text-align: right;">
                     <div style="display: flex; gap: 3px; justify-content: flex-end; align-items: center; white-space: nowrap; flex-wrap: nowrap;">
@@ -959,6 +970,10 @@ function renderAdminOrdersTable() {
 
     tbody.querySelectorAll('.btn-verify-pay').forEach(btn => {
         btn.addEventListener('click', () => handleVerifyPayment(btn.dataset.id, btn.dataset.ref, btn.dataset.utr));
+    });
+
+    tbody.querySelectorAll('.btn-reject-pay').forEach(btn => {
+        btn.addEventListener('click', () => handleRejectPayment(btn.dataset.id, btn.dataset.ref));
     });
 
     tbody.querySelectorAll('.btn-accept-order').forEach(btn => {
@@ -1011,7 +1026,7 @@ function openAdminOrderModal(orderId) {
     if (placedDateEl) placedDateEl.textContent = `Placed on: ${placedDateStr}`;
 
     // Order status badge
-    let statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; background: rgba(148,163,184,0.15); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.3);">${order.status}</span>`;
+    let statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; background: rgba(148,163,184,0.15); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.3);">${escapeHtml(order.status)}</span>`;
     if (order.status === 'Accepted' || order.status === 'Processing') {
         statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(31,170,107,0.15); color: #34d399; border: 1px solid rgba(31,170,107,0.3);">✓ Accepted &amp; Invoiced</span>`;
     } else if (order.status === 'Shipped') {
@@ -1019,18 +1034,18 @@ function openAdminOrderModal(orderId) {
     } else if (order.status === 'Completed') {
         statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(31,170,107,0.3); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.6);">✅ Completed</span>`;
     } else if (order.status === 'Rejected' || order.status === 'Cancelled') {
-        statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3);">${order.status}</span>`;
+        statusBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3);">${escapeHtml(order.status)}</span>`;
     }
     if (orderStatusBadgeEl) orderStatusBadgeEl.innerHTML = statusBadgeHtml;
 
     // Payment status badge
-    let payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(217,140,43,0.15); color: #fbbf24; border: 1px solid rgba(217,140,43,0.3);">⏳ ${order.payment_status || 'Pending'}</span>`;
+    let payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(217,140,43,0.15); color: #fbbf24; border: 1px solid rgba(217,140,43,0.3);">⏳ ${escapeHtml(order.payment_status || 'Pending')}</span>`;
     if (order.payment_status === 'Pending Verification') {
         payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(217,140,43,0.25); color: #f59e0b; border: 1px solid rgba(217,140,43,0.5);">🔍 UTR Pending Verification</span>`;
     } else if (order.payment_status === 'Paid' || order.payment_status === 'Success') {
         payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(31,170,107,0.18); color: #34d399; border: 1px solid rgba(31,170,107,0.4);">✓ Paid</span>`;
     } else if (order.payment_status === 'Failed' || order.payment_status === 'Refunded') {
-        payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3);">${order.payment_status}</span>`;
+        payBadgeHtml = `<span style="padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3);">${escapeHtml(order.payment_status)}</span>`;
     }
     if (payStatusBadgeEl) payStatusBadgeEl.innerHTML = payBadgeHtml;
 
@@ -1040,7 +1055,7 @@ function openAdminOrderModal(orderId) {
         if (order.status === 'Rejected' || order.status === 'Cancelled') {
             stepperContainer.innerHTML = `
                 <div style="background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.35); border-radius: 6px; padding: 10px 14px; color: #fca5a5; font-size: 0.83rem;">
-                    <strong>✕ Order ${order.status}:</strong> ${order.rejection_reason || 'Order rejected by administration.'}
+                    <strong>✕ Order ${escapeHtml(order.status)}:</strong> ${escapeHtml(order.rejection_reason || 'Order rejected by administration.')}
                 </div>
             `;
         } else {
@@ -1093,9 +1108,9 @@ function openAdminOrderModal(orderId) {
     const buyerInfoEl = document.getElementById('aom-buyer-info');
     if (buyerInfoEl) {
         buyerInfoEl.innerHTML = `
-            <div style="margin-bottom: 4px;"><span style="color: var(--text-dim);">Customer / Buyer:</span> <strong style="color: #fff;">${order.customer_name || 'Buyer'}</strong></div>
-            <div style="margin-bottom: 4px;"><span style="color: var(--text-dim);">Email:</span> <span style="color: #e2e8f0;">${order.buyer_email || order.customer_email || '—'}</span></div>
-            <div><span style="color: var(--text-dim);">Delivery Destination:</span> <span style="color: #e2e8f0;">${order.delivery_address || 'Plant-gate Delivery / Self-Arranged'}</span></div>
+            <div style="margin-bottom: 4px;"><span style="color: var(--text-dim);">Customer / Buyer:</span> <strong style="color: #fff;">${escapeHtml(order.customer_name || 'Buyer')}</strong></div>
+            <div style="margin-bottom: 4px;"><span style="color: var(--text-dim);">Email:</span> <span style="color: #e2e8f0;">${escapeHtml(order.buyer_email || order.customer_email || '—')}</span></div>
+            <div><span style="color: var(--text-dim);">Delivery Destination:</span> <span style="color: #e2e8f0;">${escapeHtml(order.delivery_address || 'Plant-gate Delivery / Self-Arranged')}</span></div>
         `;
     }
 
@@ -1105,15 +1120,15 @@ function openAdminOrderModal(orderId) {
         commodityInfoEl.innerHTML = `
             <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
                 <span style="color: var(--text-dim);">Product:</span>
-                <strong style="color: #fff;">${prodIcon} ${order.product_type}</strong>
+                <strong style="color: #fff;">${prodIcon} ${escapeHtml(order.product_type)}</strong>
             </div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
                 <span style="color: var(--text-dim);">Order Quantity:</span>
-                <span style="color: #e2e8f0; font-weight: 600;">${Number(order.quantity).toLocaleString('en-IN')} ${unit}</span>
+                <span style="color: #e2e8f0; font-weight: 600;">${Number(order.quantity).toLocaleString('en-IN')} ${escapeHtml(unit)}</span>
             </div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
                 <span style="color: var(--text-dim);">Unit Price Rate:</span>
-                <span style="color: #e2e8f0;">₹${Number(order.unit_price || 0).toFixed(2)} / ${unit}</span>
+                <span style="color: #e2e8f0;">₹${Number(order.unit_price || 0).toFixed(2)} / ${escapeHtml(unit)}</span>
             </div>
             <div style="border-top: 1px dashed rgba(255,255,255,0.08); margin: 6px 0;"></div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 3px; font-size: 0.78rem;">
@@ -1140,11 +1155,11 @@ function openAdminOrderModal(orderId) {
     if (paymentInfoEl) {
         paymentInfoEl.innerHTML = `
             <div style="margin-bottom: 6px;"><span style="color: var(--text-dim);">Payment Status:</span> ${payBadgeHtml}</div>
-            <div style="margin-bottom: 6px;"><span style="color: var(--text-dim);">Payment Method:</span> <span style="color: #e2e8f0; font-weight: 500;">${order.payment_method || 'Bank Transfer'}</span></div>
+            <div style="margin-bottom: 6px;"><span style="color: var(--text-dim);">Payment Method:</span> <span style="color: #e2e8f0; font-weight: 500;">${escapeHtml(order.payment_method || 'Bank Transfer')}</span></div>
             <div style="margin-bottom: 6px;">
                 <span style="color: var(--text-dim);">UTR / Reference:</span>
                 ${order.payment_reference ? 
-                    `<code style="background: rgba(0,0,0,0.5); padding: 3px 8px; border-radius: 4px; color: #fbbf24; font-size: 0.88rem; font-weight: 700; border: 1px solid rgba(217,140,43,0.3); display: inline-block; margin-top: 2px;">${order.payment_reference}</code>` 
+                    `<code style="background: rgba(0,0,0,0.5); padding: 3px 8px; border-radius: 4px; color: #fbbf24; font-size: 0.88rem; font-weight: 700; border: 1px solid rgba(217,140,43,0.3); display: inline-block; margin-top: 2px;">${escapeHtml(order.payment_reference)}</code>` 
                     : '<span style="color: #94a3b8; font-style: italic;">Not submitted yet</span>'}
             </div>
         `;
@@ -1155,7 +1170,7 @@ function openAdminOrderModal(orderId) {
     if (invoiceInfoEl) {
         if (order.invoice_id) {
             invoiceInfoEl.innerHTML = `
-                <div style="margin-bottom: 6px;"><span style="color: var(--text-dim);">Invoice Number:</span> <strong style="color: #34d399; font-size: 0.95rem;">${order.invoice_number || 'INV'}</strong></div>
+                <div style="margin-bottom: 6px;"><span style="color: var(--text-dim);">Invoice Number:</span> <strong style="color: #34d399; font-size: 0.95rem;">${escapeHtml(order.invoice_number || 'INV')}</strong></div>
                 <div style="margin-bottom: 8px;"><span style="color: var(--text-dim);">Invoice Status:</span> <span style="color: #34d399; font-weight: 600;">✓ Generated &amp; Registered</span></div>
                 <button type="button" id="aom-btn-download-inv" class="btn small" style="background: rgba(31,170,107,0.2); color: #34d399; border: 1px solid rgba(31,170,107,0.4); padding: 6px 12px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;">
                     📄 Download Official GST Tax Invoice (PDF)
@@ -1200,8 +1215,13 @@ function openAdminOrderModal(orderId) {
             footerBtns.push(`<button type="button" id="aom-complete-btn" class="btn" style="background: rgba(31,170,107,0.35); color: #a7f3d0; border: 1px solid rgba(31,170,107,0.7); padding: 7px 16px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">✅ Mark Order as Completed</button>`);
         }
 
-        // Reject button
-        if (order.status !== 'Completed' && order.status !== 'Cancelled' && order.status !== 'Rejected') {
+        // Reject Payment button
+        if (order.payment_status === 'Pending Verification') {
+            footerBtns.push(`<button type="button" id="aom-reject-pay-btn" class="btn" style="background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); padding: 7px 14px; border-radius: 6px; font-size: 0.8rem; cursor: pointer;">✕ Payment Not Received</button>`);
+        }
+
+        // Reject button (only before shipping)
+        if (['Pending Payment', 'Pending Approval', 'Accepted', 'Processing'].includes(order.status)) {
             footerBtns.push(`<button type="button" id="aom-reject-btn" class="btn" style="background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); padding: 7px 14px; border-radius: 6px; font-size: 0.8rem; cursor: pointer;">✕ Reject Order</button>`);
         }
 
@@ -1213,6 +1233,9 @@ function openAdminOrderModal(orderId) {
 
         const aomVerifyBtn = document.getElementById('aom-verify-pay-btn');
         if (aomVerifyBtn) aomVerifyBtn.onclick = () => handleVerifyPayment(order.id, orderRef, order.payment_reference);
+
+        const aomRejectPayBtn = document.getElementById('aom-reject-pay-btn');
+        if (aomRejectPayBtn) aomRejectPayBtn.onclick = () => handleRejectPayment(order.id, orderRef);
 
         const aomAcceptBtn = document.getElementById('aom-accept-btn');
         if (aomAcceptBtn) aomAcceptBtn.onclick = () => handleAcceptOrder(order.id, orderRef);
@@ -1232,6 +1255,33 @@ function openAdminOrderModal(orderId) {
 
 // ── Shared Action Handlers ─────────────────────────────────────────────────────
 
+// A 409 means the order changed (someone else acted on it) or the action is not
+// allowed in its current state: show the server's message and refresh the view.
+async function reportOrderError(err, fallback, id) {
+    window.bizHelpers.createFlash(err.message || fallback, 'error');
+    if (err && err.status === 409) {
+        try {
+            await loadAdminOrders();
+            const modalWrap = document.getElementById('admin-order-modal-wrap');
+            if (id && modalWrap && modalWrap.style.display === 'flex') openAdminOrderModal(id);
+        } catch (_) { /* the flash already explains the problem */ }
+    }
+}
+
+async function handleRejectPayment(id, ref) {
+    const reason = prompt(`Payment for order ${ref} was not received?\n\nThe order goes back to "Pending Payment" so the buyer can pay again.\n\nNote for the buyer:`, 'Payment not received against this reference');
+    if (reason === null) return;
+    try {
+        await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject-payment`, { method: 'POST', body: { reason } });
+        window.bizHelpers.createFlash(`Payment for order ${ref} marked as not received`, 'success');
+        await loadAdminOrders();
+        const modalWrap = document.getElementById('admin-order-modal-wrap');
+        if (modalWrap && modalWrap.style.display === 'flex') openAdminOrderModal(id);
+    } catch (err) {
+        await reportOrderError(err, 'Failed to reject payment', id);
+    }
+}
+
 async function handleVerifyPayment(id, ref, utr) {
     if (!confirm(`Verify payment for Order ${ref}?\nPayment Reference / UTR: ${utr || 'Not specified'}\n\nClick OK to mark this payment as Paid.`)) return;
     try {
@@ -1244,7 +1294,7 @@ async function handleVerifyPayment(id, ref, utr) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to verify payment', 'error');
+        await reportOrderError(err, 'Failed to verify payment', id);
     }
 }
 
@@ -1260,7 +1310,7 @@ async function handleAcceptOrder(id, ref) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to accept order', 'error');
+        await reportOrderError(err, 'Failed to accept order', id);
     }
 }
 
@@ -1279,7 +1329,7 @@ async function handleShipOrder(id) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Status update failed', 'error');
+        await reportOrderError(err, 'Status update failed', id);
     }
 }
 
@@ -1298,7 +1348,7 @@ async function handleCompleteOrder(id) {
             openAdminOrderModal(id);
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Status update failed', 'error');
+        await reportOrderError(err, 'Status update failed', id);
     }
 }
 
@@ -1306,18 +1356,19 @@ async function handleRejectOrder(id, ref) {
     const reason = prompt(`Enter reason for rejecting order ${ref}:`, 'Material stock allocation unavailable');
     if (reason === null) return;
     try {
-        await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject`, {
+        const res = await window.bizHelpers.apiRequest(`/api/bookings/${id}/reject`, {
             method: 'POST',
             body: { reason }
         });
         window.bizHelpers.createFlash(`Order ${ref} rejected`, 'success');
+        if (res && res.booking && Number(res.booking.refund_due)) window.bizHelpers.createFlash(`Order ${ref} was already paid: a refund is due to the buyer.`, 'warning');
         await loadAdminOrders();
         const modalWrap = document.getElementById('admin-order-modal-wrap');
         if (modalWrap && modalWrap.style.display === 'flex') {
             modalWrap.style.display = 'none';
         }
     } catch (err) {
-        window.bizHelpers.createFlash(err.message || 'Failed to reject order', 'error');
+        await reportOrderError(err, 'Failed to reject order', id);
     }
 }
 
@@ -1372,7 +1423,7 @@ function renderKPICard(title, total, thisMonthValue, unit, icon) {
             ${isNegative ? 
               `<div class="erp-kpi-sub" style="color: #fca5a5; font-weight: 600;">Deficit / Unrecorded</div>` 
               : (thisMonthValue !== undefined && !isRevenueOrProfit ? 
-                `<div class="erp-kpi-sub" style="color: var(--success); font-weight: 500;">+${formattedSub} ${unit} this month</div>` 
+                `<div class="erp-kpi-sub" style="color: var(--success); font-weight: 500;">+${formattedSub} ${escapeHtml(unit)} this month</div>` 
                 : `<div class="erp-kpi-sub" style="color: var(--text-dim);">${isRevenueOrProfit ? 'Financial position' : 'Live stock volume'}</div>`)}
         </div>
     `;
@@ -1396,7 +1447,7 @@ async function renderBuyerPortal(container) {
         <div class="buyer-hero-card">
             <div>
                 <span class="buyer-hero-badge">Industrial Commodity Procurement</span>
-                <h1 class="buyer-hero-title">Welcome, ${buyerName}</h1>
+                <h1 class="buyer-hero-title">Welcome, ${escapeHtml(buyerName)}</h1>
                 <p class="buyer-hero-desc">
                     Source premium <strong>Pyrolysis Oil</strong>, <strong>Carbon Black</strong>, and <strong>Recovered Steel Wire</strong> directly from Harit Mangal Industries (Antri, Gwalior). Benefit from certified computerized weighbridge slips, transparent live market rates, and direct plant-gate dispatch.
                 </p>
@@ -1595,6 +1646,20 @@ async function renderBuyerPortal(container) {
                     <div style="margin-bottom: 16px;">
                         <label for="book-address" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Delivery / Dispatch Address</label>
                         <input type="text" id="book-address" placeholder="e.g. Industrial Area, Malanpur (or 'Plant Gate Pickup')" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem;">
+                    </div>
+
+                    <!-- Billing details for the GST invoice (Phase 3 / H5) -->
+                    <div style="margin-bottom: 16px; padding: 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: #cbd5e1; margin-bottom: 10px;">Billing details for the GST invoice</div>
+                        <label for="book-billing-name" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Legal / business name</label>
+                        <input type="text" id="book-billing-name" maxlength="120" placeholder="As registered for GST (leave blank to use your account name)" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; margin-bottom: 10px;">
+                        <label for="book-billing-gstin" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">GSTIN (optional)</label>
+                        <input type="text" id="book-billing-gstin" maxlength="15" placeholder="e.g. 23ABCDE1234F1Z5 — leave blank if unregistered" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; text-transform: uppercase; margin-bottom: 10px;">
+                        <label for="book-billing-address" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">Billing address</label>
+                        <input type="text" id="book-billing-address" maxlength="500" placeholder="Leave blank to use the delivery address" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem; margin-bottom: 10px;">
+                        <label for="book-billing-state" style="font-size: 0.8rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 6px;">State (place of supply)</label>
+                        <select id="book-billing-state" class="form-control" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #fff; border: 1px solid rgba(255,255,255,0.12); font-size: 0.9rem;"><option value="35">Andaman and Nicobar Islands (35)</option><option value="37">Andhra Pradesh (37)</option><option value="12">Arunachal Pradesh (12)</option><option value="18">Assam (18)</option><option value="10">Bihar (10)</option><option value="04">Chandigarh (04)</option><option value="22">Chhattisgarh (22)</option><option value="26">Dadra and Nagar Haveli and Daman and Diu (26)</option><option value="07">Delhi (07)</option><option value="30">Goa (30)</option><option value="24">Gujarat (24)</option><option value="06">Haryana (06)</option><option value="02">Himachal Pradesh (02)</option><option value="01">Jammu and Kashmir (01)</option><option value="20">Jharkhand (20)</option><option value="29">Karnataka (29)</option><option value="32">Kerala (32)</option><option value="38">Ladakh (38)</option><option value="31">Lakshadweep (31)</option><option value="23" selected>Madhya Pradesh (23)</option><option value="27">Maharashtra (27)</option><option value="14">Manipur (14)</option><option value="17">Meghalaya (17)</option><option value="15">Mizoram (15)</option><option value="13">Nagaland (13)</option><option value="21">Odisha (21)</option><option value="34">Puducherry (34)</option><option value="03">Punjab (03)</option><option value="08">Rajasthan (08)</option><option value="11">Sikkim (11)</option><option value="33">Tamil Nadu (33)</option><option value="36">Telangana (36)</option><option value="16">Tripura (16)</option><option value="09">Uttar Pradesh (09)</option><option value="05">Uttarakhand (05)</option><option value="19">West Bengal (19)</option></select>
+                        <div id="book-gst-type" style="font-size: 0.72rem; color: #94a3b8; margin-top: 6px;">Same state as the plant: CGST 9% + SGST 9%.</div>
                     </div>
 
                     <!-- Live Breakdown Panel -->
@@ -1869,16 +1934,16 @@ async function renderBuyerPortal(container) {
                 // Payment Status Badge & Action
                 let payHtml = '';
                 if (b.payment_status === 'Paid') {
-                    payHtml = `<span style="padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;background:rgba(31,170,107,0.18);color:#34d399;border:1px solid rgba(31,170,107,0.4);">✓ Paid (${b.payment_method || 'Bank'})</span>`;
+                    payHtml = `<span style="padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;background:rgba(31,170,107,0.18);color:#34d399;border:1px solid rgba(31,170,107,0.4);">✓ Paid (${escapeHtml(b.payment_method || 'Bank')})</span>`;
                 } else if (b.payment_status === 'Pending Verification') {
                     payHtml = `
                         <span style="padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;background:rgba(217,140,43,0.2);color:#f59e0b;border:1px solid rgba(217,140,43,0.4);">🔍 UTR Pending Verification</span>
-                        <div style="font-size:0.7rem;color:#cbd5e1;margin-top:2px;">Ref: <code>${b.payment_reference || ''}</code></div>
+                        <div style="font-size:0.7rem;color:#cbd5e1;margin-top:2px;">Ref: <code>${escapeHtml(b.payment_reference || '')}</code></div>
                     `;
                 } else {
                     payHtml = `
                         <span style="padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;background:rgba(217,140,43,0.15);color:#fbbf24;border:1px solid rgba(217,140,43,0.3);">⏳ Payment Pending</span>
-                        <button type="button" class="btn-buyer-pay" data-id="${b.id}" data-ref="${orderRef}" data-product="${b.product_type}" data-qty="${b.quantity} ${unit}" data-total="₹${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}" style="display:block;margin-top:5px;background:var(--brand-amber);color:#000;font-weight:700;border:none;padding:4px 10px;border-radius:5px;font-size:0.72rem;cursor:pointer;">💳 Pay / Submit UTR</button>
+                        <button type="button" class="btn-buyer-pay" data-id="${escapeHtml(b.id)}" data-ref="${escapeHtml(orderRef)}" data-product="${escapeHtml(b.product_type)}" data-qty="${escapeHtml(b.quantity)} ${escapeHtml(unit)}" data-total="₹${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}" style="display:block;margin-top:5px;background:var(--brand-amber);color:#000;font-weight:700;border:none;padding:4px 10px;border-radius:5px;font-size:0.72rem;cursor:pointer;">💳 Pay / Submit UTR</button>
                     `;
                 }
 
@@ -1897,16 +1962,16 @@ async function renderBuyerPortal(container) {
                 // Invoice Column
                 let invoiceHtml = '';
                 if (b.invoice_id) {
-                    invoiceHtml = `<button type="button" class="btn small btn-buyer-download-inv" data-id="${b.id}" data-num="${b.invoice_number || 'INV'}" style="background:rgba(31,170,107,0.18);color:#34d399;border:1px solid rgba(31,170,107,0.4);padding:4px 9px;border-radius:5px;font-size:0.72rem;cursor:pointer;font-weight:600;">📄 PDF (${b.invoice_number})</button>`;
+                    invoiceHtml = `<button type="button" class="btn small btn-buyer-download-inv" data-id="${escapeHtml(b.id)}" data-num="${escapeHtml(b.invoice_number || 'INV')}" style="background:rgba(31,170,107,0.18);color:#34d399;border:1px solid rgba(31,170,107,0.4);padding:4px 9px;border-radius:5px;font-size:0.72rem;cursor:pointer;font-weight:600;">📄 PDF (${escapeHtml(b.invoice_number)})</button>`;
                 } else {
                     invoiceHtml = `<span style="font-size:0.72rem;color:#94a3b8;">Issued upon acceptance</span>`;
                 }
 
                 return `
                 <tr>
-                    <td><strong style="color:var(--brand-amber);letter-spacing:0.02em;">${orderRef}</strong></td>
-                    <td><span style="margin-right:6px;">${prodIcon}</span> <strong>${b.product_type}</strong></td>
-                    <td><strong>${Number(b.quantity).toLocaleString('en-IN')}</strong> <span style="font-size:0.78rem;color:#94a3b8;">${unit} @ ₹${Number(b.unit_price || 0).toFixed(2)}</span></td>
+                    <td><strong style="color:var(--brand-amber);letter-spacing:0.02em;">${escapeHtml(orderRef)}</strong></td>
+                    <td><span style="margin-right:6px;">${prodIcon}</span> <strong>${escapeHtml(b.product_type)}</strong></td>
+                    <td><strong>${Number(b.quantity).toLocaleString('en-IN')}</strong> <span style="font-size:0.78rem;color:#94a3b8;">${escapeHtml(unit)} @ ₹${Number(b.unit_price || 0).toFixed(2)}</span></td>
                     <td>
                         <div style="font-size:0.76rem;color:#94a3b8;">Taxable: ₹${taxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                         <div style="font-size:0.76rem;color:#94a3b8;">GST (18%): ₹${gst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
@@ -1914,8 +1979,9 @@ async function renderBuyerPortal(container) {
                     <td><strong style="color:#ffffff;font-size:0.9rem;">₹${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong></td>
                     <td>${payHtml}</td>
                     <td>
-                        <span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:0.74rem;font-weight:600;${statusBadgeStyle}">${b.status || 'Pending'}</span>
-                        ${b.rejection_reason ? `<div style="font-size:0.7rem;color:#fca5a5;margin-top:2px;">Reason: ${b.rejection_reason}</div>` : ''}
+                        <span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:0.74rem;font-weight:600;${statusBadgeStyle}">${escapeHtml(b.status || 'Pending')}</span>
+                        ${b.rejection_reason ? `<div style="font-size:0.7rem;color:#fca5a5;margin-top:2px;">Reason: ${escapeHtml(b.rejection_reason)}</div>` : ''}
+                        ${Number(b.refund_due) ? `<div style="font-size:0.7rem;color:#fbbf24;margin-top:2px;">Your payment will be refunded.</div>` : ''}
                     </td>
                     <td style="color:#94a3b8;font-size:0.78rem;">${new Date(b.created_at || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                     <td style="text-align:right;">${invoiceHtml}</td>
@@ -1940,13 +2006,13 @@ async function renderBuyerPortal(container) {
                         bookingIdInp.value = id;
                         infoDiv.innerHTML = `
                             <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-                                <span>Order Reference:</span> <strong>${ref}</strong>
+                                <span>Order Reference:</span> <strong>${escapeHtml(ref)}</strong>
                             </div>
                             <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-                                <span>Commodity &amp; Quantity:</span> <span>${product} (${qty})</span>
+                                <span>Commodity &amp; Quantity:</span> <span>${escapeHtml(product)} (${escapeHtml(qty)})</span>
                             </div>
                             <div style="display:flex;justify-content:space-between;font-size:0.95rem;color:#fff;">
-                                <span>Grand Total Payable:</span> <strong style="color:#fbbf24;">${total}</strong>
+                                <span>Grand Total Payable:</span> <strong style="color:#fbbf24;">${escapeHtml(total)}</strong>
                             </div>
                         `;
                         modalWrap.style.display = 'flex';
@@ -2065,6 +2131,21 @@ async function renderBuyerPortal(container) {
         selectProduct(e.target.value);
     });
     document.getElementById('book-qty')?.addEventListener('input', updateBookingCalculations);
+
+    // GSTIN picks the state; the state decides CGST+SGST vs IGST (the server decides finally).
+    const syncBillingState = () => {
+        const gstinEl = document.getElementById('book-billing-gstin');
+        const stateEl = document.getElementById('book-billing-state');
+        const noteEl = document.getElementById('book-gst-type');
+        if (!stateEl) return;
+        const g = (gstinEl?.value || '').trim().toUpperCase();
+        if (/^\d{2}/.test(g) && stateEl.querySelector(`option[value="${g.slice(0, 2)}"]`)) stateEl.value = g.slice(0, 2);
+        if (noteEl) noteEl.textContent = stateEl.value === '23'
+            ? 'Same state as the plant: CGST 9% + SGST 9%.'
+            : 'Different state from the plant (Madhya Pradesh): IGST 18%. The total is the same.';
+    };
+    document.getElementById('book-billing-gstin')?.addEventListener('input', syncBillingState);
+    document.getElementById('book-billing-state')?.addEventListener('change', syncBillingState);
     document.getElementById('refresh-buyer-bookings')?.addEventListener('click', loadBookings);
 
     document.getElementById('buyer-booking-form')?.addEventListener('submit', async (e) => {
@@ -2072,9 +2153,19 @@ async function renderBuyerPortal(container) {
         const product_type = document.getElementById('book-product').value;
         const quantity = parseFloat(document.getElementById('book-qty').value);
         const delivery_address = document.getElementById('book-address')?.value.trim() || '';
+        const billing_name = document.getElementById('book-billing-name')?.value.trim() || '';
+        const billing_gstin = (document.getElementById('book-billing-gstin')?.value || '').trim().toUpperCase();
+        const billing_address = document.getElementById('book-billing-address')?.value.trim() || delivery_address;
+        const billing_state_code = document.getElementById('book-billing-state')?.value || '';
 
         if (!quantity || quantity <= 0) {
             return window.bizHelpers.createFlash('Please enter a valid quantity', 'error');
+        }
+        if (billing_gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(billing_gstin)) {
+            return window.bizHelpers.createFlash('GSTIN must be 15 characters, e.g. 23ABCDE1234F1Z5', 'error');
+        }
+        if (billing_gstin && billing_state_code && billing_gstin.slice(0, 2) !== billing_state_code) {
+            return window.bizHelpers.createFlash('The GSTIN belongs to a different state than the one selected', 'error');
         }
 
         const submitBtn = document.getElementById('book-submit-btn');
@@ -2084,7 +2175,7 @@ async function renderBuyerPortal(container) {
         try {
             const res = await window.bizHelpers.apiRequest('/api/bookings', {
                 method: 'POST',
-                body: { product_type, quantity, delivery_address }
+                body: { product_type, quantity, delivery_address, billing_name, billing_gstin, billing_address, billing_state_code }
             });
             const orderRef = res.order_ref || `#BK-${res.bookingId}`;
             window.bizHelpers.createFlash(`Order ${orderRef} placed successfully! Please submit payment details below.`, 'success');
@@ -2171,8 +2262,8 @@ function renderAuthModal(container) {
                         <input type="email" id="reg-email" required placeholder="procurement@company.com" autocomplete="email">
                     </div>
                     <div class="auth-field" style="margin-bottom: 20px;">
-                        <label for="reg-password">Password (min 6 characters)</label>
-                        <input type="password" id="reg-password" required minlength="6" placeholder="••••••••" autocomplete="new-password">
+                        <label for="reg-password">Password (min 10 characters)</label>
+                        <input type="password" id="reg-password" required minlength="10" placeholder="••••••••" autocomplete="new-password">
                     </div>
                     <button type="submit" id="reg-submit-btn" class="auth-btn-primary auth-btn-register">
                         Create Buyer Account

@@ -1,0 +1,8 @@
+# Not uploaded to Vercel. The deployment needs only: vercel.json, requirements.txt,
+# api/ (the Python function), backend_py/requirements.txt, backend_py/app/** and web/ (built into web/dist).
+**/.env
+backend_py/.venv
+web/node_modules
+*.db
+frontend/
+docs/

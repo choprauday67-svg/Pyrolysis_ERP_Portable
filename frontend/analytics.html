@@ -418,9 +418,9 @@
               <td><span style="color:var(--text-dim)">Dispatches not yet converted to formal invoices.</span></td>
             </tr>
             <tr>
-              <td><strong>Invoice Taxable Revenue</strong></td>
+              <td><strong>Net Sales (Invoice Taxable, Excl. GST)</strong></td>
               <td class="num">${fmt(reconciliation.invoiceTaxable)}</td>
-              <td>Base taxable amount on formal invoices.</td>
+              <td>Taxable amount on issued invoices. This is the <strong>Revenue</strong> figure used on the dashboard.</td>
             </tr>
             <tr>
               <td><span style="padding-left:12px;color:var(--text-dim)">+ GST Collected</span></td>
@@ -428,9 +428,9 @@
               <td><span style="color:var(--text-dim)">Total CGST + SGST + IGST collected.</span></td>
             </tr>
             <tr style="border-top:1px solid rgba(255,255,255,.1);">
-              <td><strong>Invoice Revenue (Incl. GST)</strong></td>
+              <td><strong>Gross Billed (Incl. GST)</strong></td>
               <td class="num"><strong style="color:var(--success)">${fmt(reconciliation.invoiceTotal)}</strong></td>
-              <td>Final billed revenue. This is your <strong>Top-Line Revenue</strong>.</td>
+              <td>Total billed to customers. The GST part is owed to the government, so it is not revenue.</td>
             </tr>
             <tr style="background:rgba(255,255,255,.02);">
               <td><em>Variance (Invoice vs Dispatch)</em></td>
@@ -582,7 +582,7 @@
                 <td>
                   <span class="product-tag">
                     <span class="product-dot" style="background:${dot}"></span>
-                    ${item.product}
+                    ${escapeHtml(item.product)}
                   </span>
                 </td>
                 <td class="num">${fmtN(item.quantity)}</td>
@@ -596,7 +596,7 @@
                     <div class="margin-bar-bg">
                       <div class="margin-bar-fill ${barCls}" style="width:${barPct}%"></div>
                     </div>
-                    <span class="margin-label ${barCls}">${item.profit_percentage}%</span>
+                    <span class="margin-label ${barCls}">${escapeHtml(item.profit_percentage)}%</span>
                   </div>
                 </td>
               </tr>`;
@@ -614,7 +614,7 @@
                 <span class="profit-pill ${tfPos?'pos':'neg'}">${tfPos?'▲':'▼'} ${fmt(metrics.sales_dispatch_profit)}</span>
               </td>
               <td style="padding:13px 14px;">
-                <span class="margin-label ${tfPos?'pos':'neg'}">${metrics.sales_dispatch_margin}%</span>
+                <span class="margin-label ${tfPos?'pos':'neg'}">${escapeHtml(metrics.sales_dispatch_margin)}%</span>
               </td>
             </tr>`;
         }
@@ -628,16 +628,16 @@
                 <td>
                   <span class="product-tag">
                     <span class="product-dot" style="background:${dot}"></span>
-                    ${item.product}
+                    ${escapeHtml(item.product)}
                   </span>
                 </td>
                 <td class="num">${fmt(item.revenue)}</td>
                 <td class="num">
                   <div class="margin-bar-wrap">
                     <div class="margin-bar-bg">
-                      <div class="margin-bar-fill pos" style="width:${item.contribution}%"></div>
+                      <div class="margin-bar-fill pos" style="width:${escapeHtml(item.contribution)}%"></div>
                     </div>
-                    <span class="margin-label pos">${item.contribution}%</span>
+                    <span class="margin-label pos">${escapeHtml(item.contribution)}%</span>
                   </div>
                 </td>
               </tr>`;
@@ -645,7 +645,7 @@
 
       } catch (err) {
         document.getElementById('profit-tbody').innerHTML =
-          `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--danger);">Failed to load analytics: ${err.message}</td></tr>`;
+          `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--danger);">Failed to load analytics: ${escapeHtml(err.message)}</td></tr>`;
         window.bizHelpers.createFlash(err.message, 'error');
       }
     };

@@ -1,0 +1,3 @@
+-r requirements.txt
+# PDF text/drawing extraction for the PDF parity checks (development only)
+pymupdf==2.2

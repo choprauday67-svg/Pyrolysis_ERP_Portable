@@ -59,7 +59,7 @@
           <h2 style="font-size: 1.05rem; margin-bottom: 12px;">Live Summary</h2>
           <div class="stat-grid" id="quick-stats">
             <div class="stat"><small>Daily Batches</small><strong id="st-daily">–</strong></div>
-            <div class="stat"><small>Monthly Revenue</small><strong id="st-rev">–</strong></div>
+            <div class="stat"><small>Net Sales this month (excl. GST)</small><strong id="st-rev">–</strong></div>
             <div class="stat"><small>Monthly Gross Profit</small><strong id="st-profit">–</strong></div>
             <div class="stat"><small>GST Invoices (month)</small><strong id="st-gst">–</strong></div>
           </div>
@@ -121,6 +121,10 @@
                 <input id="fb-steel" type="number" min="0" step="0.1" placeholder="e.g. 1200" />
               </div>
               <div>
+                <label for="fb-gas" style="font-size:0.8rem;">Gas Output (m³, optional)</label>
+                <input id="fb-gas" type="number" min="0" step="0.1" placeholder="e.g. 900" />
+              </div>
+              <div>
                 <label for="fb-status" style="font-size:0.8rem;">Status</label>
                 <select id="fb-status" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);color:#fff;border-radius:6px;">
                   <option value="Completed">Completed</option>
@@ -129,10 +133,19 @@
                 </select>
               </div>
             </div>
+            <p style="color:var(--text-secondary);font-size:0.75rem;margin:0 0 10px;">A Completed batch needs its oil, carbon and steel outputs (enter 0 where there was none). Status can only move forward: Planned → In-Progress → Completed.</p>
             <button type="submit" id="fb-submit-btn" style="padding:10px 18px;background:var(--brand-green);color:#fff;font-weight:600;border:none;border-radius:6px;cursor:pointer;">
               ➕ Submit Factory Log Entry
             </button>
+            <button type="button" id="fb-cancel-edit" style="display:none;padding:10px 18px;background:rgba(255,255,255,0.08);color:#cbd5e1;border:1px solid var(--border);border-radius:6px;cursor:pointer;">Cancel edit</button>
           </form>
+          <div style="margin-top:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="font-size:0.9rem;">Open batches &amp; batches needing outputs</strong>
+              <button type="button" id="fb-refresh-open" class="secondary small">↻ Refresh</button>
+            </div>
+            <div id="fb-open-batches"><p class="empty-msg">Loading…</p></div>
+          </div>
         </div>
       </section>
 
@@ -378,10 +391,10 @@
           div.innerHTML = `<div class="preview-table-wrap"><table>
             <thead><tr><th>Batch</th><th>Input (kg)</th><th>Oil (L)</th><th>Carbon (kg)</th><th>Steel (kg)</th><th>Gas (m³)</th><th>Status</th></tr></thead>
             <tbody>${rows.map(r => `<tr>
-              <td>${r.batch_number}</td><td>${r.input_tyres}</td>
-              <td>${r.oil_output || '–'}</td><td>${r.carbon_output || '–'}</td>
-              <td>${r.steel_output || '–'}</td><td>${r.gas_output || '–'}</td>
-              <td><span class="status-pill">${r.status}</span></td>
+              <td>${escapeHtml(r.batch_number)}</td><td>${escapeHtml(r.input_tyres)}</td>
+              <td>${escapeHtml(r.oil_output || '–')}</td><td>${escapeHtml(r.carbon_output || '–')}</td>
+              <td>${escapeHtml(r.steel_output || '–')}</td><td>${escapeHtml(r.gas_output || '–')}</td>
+              <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
             </tr>`).join('')}</tbody>
           </table></div>`;
         });
@@ -399,10 +412,13 @@
           const div   = document.getElementById('monthly-preview');
           const profitColor = data.profit >= 0 ? '#2cc281' : '#e45d75';
           div.innerHTML = `<div class="stat-grid" style="margin-top:14px;">
-            <div class="stat"><small>Invoice Revenue</small><strong>${fmt(data.revenue)}</strong></div>
+            <div class="stat"><small>Net Sales (excl. GST)</small><strong>${fmt(data.revenue)}</strong></div>
+            <div class="stat"><small>Gross Billed (incl. GST)</small><strong>${fmt(data.gross_billed)}</strong></div>
+            <div class="stat"><small>Collected</small><strong>${fmt(data.collected)}</strong></div>
+            <div class="stat"><small>Receivables</small><strong>${fmt(data.receivables)}</strong></div>
             <div class="stat"><small>Operational Expenses</small><strong>${fmt(data.expense)}</strong></div>
             <div class="stat"><small>Net Profit</small><strong style="color:${profitColor}">${fmt(data.profit)}</strong></div>
-            <div class="stat"><small>Net Margin %</small><strong>${data.profit_percentage}%</strong></div>
+            <div class="stat"><small>Net Margin %</small><strong>${escapeHtml(data.profit_percentage)}%</strong></div>
           </div>`;
         });
       });
@@ -427,15 +443,15 @@
               totalTax   += Number(r.taxable_amount || 0);
               grandTotal += Number(r.total_amount || 0);
               return `<tr>
-                <td>${r.invoice_number}</td>
+                <td>${escapeHtml(r.invoice_number)}</td>
                 <td>${new Date(r.invoice_date).toLocaleDateString('en-IN')}</td>
-                <td>${r.customer_name}</td>
+                <td>${escapeHtml(r.customer_name)}</td>
                 <td>${fmt(r.taxable_amount)}</td>
                 <td>${fmt(r.cgst)}</td>
                 <td>${fmt(r.sgst)}</td>
                 <td>${fmt(r.igst)}</td>
                 <td><strong>${fmt(r.total_amount)}</strong></td>
-                <td><span class="status-pill status-${r.payment_status.toLowerCase()}">${r.payment_status}</span></td>
+                <td><span class="status-pill status-${escapeHtml(String(r.payment_status || '').toLowerCase())}">${escapeHtml(r.payment_status)}</span></td>
               </tr>`;
             }).join('')}</tbody>
             <tfoot><tr style="font-weight:600;border-top:2px solid rgba(255,255,255,0.1);">
@@ -456,47 +472,119 @@
 
       // ── Factory Batch Form Submit ──────────────────────────────────────────
       document.getElementById('fb-date').value = todayStr;
+      // Blank output fields are sent as null (not 0), so the server can tell
+      // "not measured yet" from "zero".
+      const readOutput = (id) => {
+        const raw = document.getElementById(id).value.trim();
+        return raw === '' ? null : parseFloat(raw);
+      };
+      let editingBatchId = null;
+      const BATCH_STATUSES = ['Planned', 'In-Progress', 'Completed'];
+      const submitLabel = () => editingBatchId ? '💾 Save Batch Changes' : '➕ Submit Factory Log Entry';
+
+      const resetBatchForm = () => {
+        editingBatchId = null;
+        ['fb-batch-no', 'fb-input-tyres', 'fb-oil', 'fb-carbon', 'fb-steel', 'fb-gas'].forEach(id => { document.getElementById(id).value = ''; });
+        document.getElementById('fb-batch-no').disabled = false;
+        document.getElementById('fb-date').value = todayStr;
+        Array.from(document.getElementById('fb-status').options).forEach(o => { o.disabled = false; });
+        document.getElementById('fb-status').value = 'Completed';
+        document.getElementById('fb-cancel-edit').style.display = 'none';
+        document.getElementById('fb-submit-btn').textContent = submitLabel();
+      };
+
+      const startBatchEdit = (b) => {
+        editingBatchId = b.id;
+        document.getElementById('fb-batch-no').value = b.batch_number || '';
+        document.getElementById('fb-batch-no').disabled = true;
+        document.getElementById('fb-date').value = String(b.date || '').slice(0, 10);
+        document.getElementById('fb-input-tyres').value = b.input_tyres ?? '';
+        document.getElementById('fb-oil').value = b.oil_output ?? '';
+        document.getElementById('fb-carbon').value = b.carbon_output ?? '';
+        document.getElementById('fb-steel').value = b.steel_output ?? '';
+        document.getElementById('fb-gas').value = b.gas_output ?? '';
+        const current = BATCH_STATUSES.indexOf(b.status);
+        Array.from(document.getElementById('fb-status').options).forEach(o => { o.disabled = BATCH_STATUSES.indexOf(o.value) < current; });
+        document.getElementById('fb-status').value = b.status;
+        document.getElementById('fb-cancel-edit').style.display = '';
+        document.getElementById('fb-submit-btn').textContent = submitLabel();
+        document.getElementById('factory-batch-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      };
+
+      const missingOutputs = (b) => b.status === 'Completed'
+        && (b.oil_output === null || b.oil_output === undefined || b.carbon_output === null || b.carbon_output === undefined || b.steel_output === null || b.steel_output === undefined
+          || (Number(b.oil_output) + Number(b.carbon_output) + Number(b.steel_output)) <= 0);
+
+      const loadOpenBatches = async () => {
+        const div = document.getElementById('fb-open-batches');
+        try {
+          const { data } = await window.bizHelpers.apiRequest('/api/batches');
+          const rows = (data || []).filter(b => b.status !== 'Completed' || missingOutputs(b));
+          if (!rows.length) { div.innerHTML = '<p class="empty-msg">No open batches. Every completed batch has its outputs.</p>'; return; }
+          div.innerHTML = `<div class="preview-table-wrap"><table>
+            <thead><tr><th>Batch</th><th>Date</th><th>Input (kg)</th><th>Status</th><th></th></tr></thead>
+            <tbody>${rows.map(b => `<tr>
+              <td>${escapeHtml(b.batch_number)}</td>
+              <td>${escapeHtml(String(b.date || '').slice(0, 10))}</td>
+              <td>${escapeHtml(b.input_tyres)}</td>
+              <td><span class="status-pill">${escapeHtml(b.status)}</span>${missingOutputs(b) ? ' <span style="color:#fbbf24;font-size:0.75rem;">⚠ outputs missing</span>' : ''}</td>
+              <td><button type="button" class="secondary small" data-edit-batch="${escapeHtml(b.id)}">Update</button></td>
+            </tr>`).join('')}</tbody>
+          </table></div>`;
+          div.querySelectorAll('[data-edit-batch]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const b = rows.find(r => String(r.id) === btn.dataset.editBatch);
+              if (b) startBatchEdit(b);
+            });
+          });
+        } catch (err) {
+          div.innerHTML = `<p class="empty-msg">${escapeHtml(err.message || 'Unable to load batches')}</p>`;
+        }
+      };
+
+      document.getElementById('fb-cancel-edit').addEventListener('click', resetBatchForm);
+      document.getElementById('fb-refresh-open').addEventListener('click', loadOpenBatches);
+
       document.getElementById('factory-batch-form')?.addEventListener('submit', async function(e) {
         e.preventDefault();
         const batch_number = document.getElementById('fb-batch-no').value.trim();
         const date = document.getElementById('fb-date').value;
         const input_tyres = parseFloat(document.getElementById('fb-input-tyres').value);
-        const oil_output = parseFloat(document.getElementById('fb-oil').value) || 0;
-        const carbon_output = parseFloat(document.getElementById('fb-carbon').value) || 0;
-        const steel_output = parseFloat(document.getElementById('fb-steel').value) || 0;
+        const oil_output = readOutput('fb-oil');
+        const carbon_output = readOutput('fb-carbon');
+        const steel_output = readOutput('fb-steel');
+        const gas_output = readOutput('fb-gas');
         const status = document.getElementById('fb-status').value;
+
+        if (status === 'Completed' && [oil_output, carbon_output, steel_output].some(v => v === null)) {
+          return window.bizHelpers.createFlash('A Completed batch needs oil, carbon and steel outputs (enter 0 where there was none).', 'error');
+        }
 
         const btn = document.getElementById('fb-submit-btn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
 
+        const body = { date, input_tyres, status };
+        [['oil_output', oil_output], ['carbon_output', carbon_output], ['steel_output', steel_output], ['gas_output', gas_output]]
+          .forEach(([k, v]) => { if (v !== null) body[k] = v; });
+
         try {
-          await window.bizHelpers.apiRequest('/api/batches', {
-            method: 'POST',
-            body: {
-              batch_number,
-              date,
-              input_tyres,
-              oil_output,
-              carbon_output,
-              steel_output,
-              status
-            }
-          });
-          window.bizHelpers.createFlash(`Batch ${batch_number} logged successfully!`, 'success');
-          document.getElementById('fb-batch-no').value = '';
-          document.getElementById('fb-input-tyres').value = '';
-          document.getElementById('fb-oil').value = '';
-          document.getElementById('fb-carbon').value = '';
-          document.getElementById('fb-steel').value = '';
+          const res = editingBatchId
+            ? await window.bizHelpers.apiRequest(`/api/batches/${editingBatchId}`, { method: 'PUT', body })
+            : await window.bizHelpers.apiRequest('/api/batches', { method: 'POST', body: { batch_number, ...body } });
+          window.bizHelpers.createFlash(editingBatchId ? `Batch ${batch_number} updated` : `Batch ${batch_number} logged successfully!`, 'success');
+          (res.warnings || []).forEach(w => window.bizHelpers.createFlash(`Check batch ${batch_number}: ${w}`, 'warning'));
+          resetBatchForm();
           refreshSummary();
+          loadOpenBatches();
         } catch (err) {
-          window.bizHelpers.createFlash(err.message || 'Failed to log batch', 'error');
+          window.bizHelpers.createFlash(err.message || 'Failed to save batch', 'error');
         } finally {
           btn.disabled = false;
-          btn.textContent = '➕ Submit Factory Log Entry';
+          btn.textContent = submitLabel();
         }
       });
+      loadOpenBatches();
 
       // ── Tyre Intake Form Submit ─────────────────────────────────────────────
       document.getElementById('ti-date').value = todayStr;

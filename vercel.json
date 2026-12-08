@@ -1,41 +1,96 @@
 {
   "version": 2,
+  "buildCommand": "cd web && npm ci && npm run build",
+  "outputDirectory": "web/dist",
+  "redirects": [
+    {
+      "source": "/invoice.html",
+      "destination": "/dashboard/invoices",
+      "permanent": true
+    },
+    {
+      "source": "/reports.html",
+      "destination": "/dashboard/reports",
+      "permanent": true
+    },
+    {
+      "source": "/analytics.html",
+      "destination": "/dashboard/analytics",
+      "permanent": true
+    },
+    {
+      "source": "/customers.html",
+      "destination": "/dashboard/customers",
+      "permanent": true
+    },
+    {
+      "source": "/users.html",
+      "destination": "/dashboard/users",
+      "permanent": true
+    },
+    {
+      "source": "/index.html",
+      "destination": "/",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index.js"
-    },
-    {
-      "source": "/assets/(.*)",
-      "destination": "/frontend/assets/$1"
-    },
-    {
-      "source": "/marketTrends.js",
-      "destination": "/frontend/marketTrends.js"
-    },
-    {
-      "source": "/biz-styles.css",
-      "destination": "/frontend/biz-styles.css"
-    },
-    {
-      "source": "/biz-modules.js",
-      "destination": "/frontend/biz-modules.js"
-    },
-    {
-      "source": "/biz-dashboard.js",
-      "destination": "/frontend/biz-dashboard.js"
-    },
-    {
-      "source": "/favicon.svg",
-      "destination": "/frontend/favicon.svg"
-    },
-    {
-      "source": "/(.*\\.html)",
-      "destination": "/frontend/$1"
+      "destination": "/api/pyapi"
     },
     {
       "source": "/((?!api/).*)",
-      "destination": "/frontend/index.html"
+      "destination": "/index.html"
     }
-  ]
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=()"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000; includeSubDomains"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://images.unsplash.com; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "functions": {
+    "api/pyapi.py": {
+      "includeFiles": "backend_py/app/**"
+    }
+  }
 }
