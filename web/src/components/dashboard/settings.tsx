@@ -49,8 +49,8 @@ export function PaymentDetailsWarning({
           The plant’s bank details are not set up yet.
         </span>{" "}
         {admin
-          ? `Add them below so buyers can pay and invoices show them${missing?.length ? ` (missing: ${missing.join(", ")})` : ""}.`
-          : "Please contact the plant for payment instructions before paying."}
+          ? `Buyers can pay by UPI or Cash; bank transfer is offered once these are saved${missing?.length ? ` (missing: ${missing.join(", ")})` : ""}.`
+          : "Please pay by UPI or Cash, or contact the plant."}
       </p>
     </div>
   );

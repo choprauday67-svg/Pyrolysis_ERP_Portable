@@ -277,7 +277,7 @@ function ModeSwitch({ mode, onMode }: { mode: EntryMode; onMode: (m: EntryMode) 
           role="radio"
           aria-checked={mode === v}
           onClick={() => onMode(v)}
-          className={cn("focus-ring h-9 rounded-full px-4 text-sm font-semibold", mode === v ? "bg-white text-navy shadow-lift" : "text-muted hover:text-ink")}
+          className={cn("focus-ring h-10 rounded-full sm:h-9 px-4 text-sm font-semibold", mode === v ? "bg-white text-navy shadow-lift" : "text-muted hover:text-ink")}
         >
           {l}
         </button>
@@ -658,7 +658,7 @@ function DispatchEntry() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api("/api/sales", { method: "POST", body: { product_type: product, quantity: Number(quantity), buyer: buyer.trim(), date } });
+      await api("/api/sales", { method: "POST", body: { product_type: product, quantity: Number(quantity), price_per_unit: 0, buyer: buyer.trim(), date } });
       toast(`Recorded dispatch of ${qty(quantity)} ${product} to ${buyer.trim()}`);
       setQuantity("");
       setBuyer("");

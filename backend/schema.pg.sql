@@ -189,6 +189,11 @@ CREATE TABLE IF NOT EXISTS bookings (
     billing_state       TEXT,
     billing_state_code  TEXT,
     refund_due          INTEGER       NOT NULL DEFAULT 0,
+    refund_reference    TEXT,                          -- migration 007 (audit M3)
+    refund_date         DATE,
+    refund_note         TEXT,
+    refunded_at         TIMESTAMPTZ,
+    refunded_by         INTEGER       REFERENCES users(id) ON DELETE SET NULL,
     created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
@@ -422,3 +427,12 @@ INSERT INTO commodity_prices (commodity, current_price, previous_price, trend_di
     ('Gas',           200.00, 200.00, 'stable', 0),
     ('Steel',         180.00, 180.00, 'stable', 0)
 ON CONFLICT (commodity) DO NOTHING;
+
+-- ── Zoho invoices issued but neither stored nor voided (migration 007, audit M8)
+CREATE TABLE IF NOT EXISTS zoho_void_failures (
+    zoho_invoice_id TEXT        PRIMARY KEY,
+    last_error      TEXT,
+    attempts        INTEGER     NOT NULL DEFAULT 1,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at     TIMESTAMPTZ
+);

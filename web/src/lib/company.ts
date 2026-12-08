@@ -67,13 +67,6 @@ export const COMPANY = {
 /* Where buyers pay is not fixed here: the Admin sets it (Settings → Payment details)
  * and every screen reads GET /api/settings/payment-details. */
 
-/** Payment methods offered to buyers, as in the classic dashboard (max 60 characters on the server). */
-export const PAYMENT_METHODS = [
-  "NEFT / RTGS Bank Transfer",
-  "UPI / Net Banking",
-  "Company Cheque",
-  "Plant Weighbridge Counter",
-] as const;
 
 /** GST state codes (backend_py/app/gst.py STATES), for the order's place of supply. */
 export const GST_STATES: [string, string][] = [

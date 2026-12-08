@@ -51,3 +51,46 @@ def is_valid_email(email: Any) -> bool:
 
 def is_valid_payment_reference(ref: Any) -> bool:
     return isinstance(ref, str) and bool(PAYMENT_REFERENCE_RE.fullmatch(js_trim(ref)))
+
+
+# ── Amounts and dates for ledger rows (audit M4) ──────────────────────────────
+MAX_LEDGER_AMOUNT = 9_999_999_999
+
+
+def read_amount(raw: Any, *, field: str, allow_zero: bool = False) -> tuple[float | None, str | None]:
+    """(value, error): a finite number > 0 (or ≥ 0 with allow_zero), at most MAX_LEDGER_AMOUNT."""
+    if raw is UNDEFINED or raw is None or raw == "":
+        return None, f"{field} is required"
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None, f"{field} must be a number"
+    try:
+        n = float(raw) if not isinstance(raw, str) else float(js_trim(raw))
+    except ValueError:
+        return None, f"{field} must be a number"
+    if n != n or n in (float("inf"), float("-inf")):
+        return None, f"{field} must be a number"
+    if n < 0 or (n == 0 and not allow_zero):
+        return None, f"{field} must be {'0 or more' if allow_zero else 'greater than 0'}"
+    if n > MAX_LEDGER_AMOUNT:
+        return None, f"{field} is too large"
+    return n, None
+
+
+def check_date(raw: Any, *, field: str = "Date") -> str | None:
+    """Error unless raw starts with a real calendar date (YYYY-MM-DD)."""
+    from .dates import is_valid_date
+
+    if not isinstance(raw, str) or not is_valid_date(raw[:10]):
+        return f"{field} must be a valid date (YYYY-MM-DD)"
+    return None
+
+
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def spreadsheet_text(value: Any) -> Any:
+    """Audit L4: text a spreadsheet would run as a formula (=, +, -, @, tab, CR first)
+    gets a leading apostrophe; other values pass through unchanged."""
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value

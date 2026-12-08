@@ -7,8 +7,12 @@ Mounted exactly where Express had it (four places):
   POST /login,          POST /register           (bare aliases)
 
 Security behaviour (unchanged):
-  • Throttling (app/throttle.py): 5 failed sign-ins per email or 20 per IP in
-    15 min → 429 + Retry-After; 5 registrations per IP per hour.
+  • Throttling (app/throttle.py): 5 failed sign-ins per email from one network,
+    50 per email from any network or 20 per IP in 15 min → 429 + Retry-After
+    (attempts recorded before the check, audit M6 / L1); 5 registrations per IP
+    per hour.
+  • Unknown emails are checked against a dummy hash, so the reply takes as long
+    as for a real account (audit M5).
   • Password compared as typed, then trimmed (older accounts); failures are
     recorded; account status checked only after a correct password (403).
   • Public registration always creates an active Buyer; new passwords need
@@ -25,7 +29,7 @@ from fastapi import APIRouter, Depends, Request
 from ..auth import RETIRED_ROLE_MESSAGE, RETIRED_ROLES, CurrentUser, get_current_user, normalize_role
 from ..db import connection, transaction
 from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_number, js_trim, js_truthy
-from ..security import generate_token, hash_password, verify_password
+from ..security import generate_token, hash_password, verify_dummy_password, verify_password
 from ..sqlcompat import execute
 from ..validation import LIMITS, check_new_password, clean_text, is_valid_email
 from .. import throttle
@@ -101,7 +105,7 @@ def login_user(request: Request):
             return error_response(400, "Please provide email and password")
 
         clean_email = js_trim(email).lower()
-        blocked = throttle.login_blocked_for(request, clean_email)
+        attempt_id, blocked = throttle.begin_login(request, clean_email)
         if blocked:
             return throttle.too_many(blocked, "Too many failed sign-in attempts. Please wait 15 minutes and try again.")
 
@@ -116,10 +120,13 @@ def login_user(request: Request):
             is_match = verify_password(password, user["password"])
             if not is_match and js_trim(password) != password:
                 is_match = verify_password(js_trim(password), user["password"])
+        else:
+            verify_dummy_password(password)  # same bcrypt cost as a real account
 
         if not is_match:
-            throttle.record_login_failure(request, clean_email)
+            throttle.login_failed(attempt_id)
             return error_response(401, "Invalid credentials")
+        throttle.forget_attempt(attempt_id)
 
         # Status only after a correct password, so the reply doesn't reveal accounts.
         if js_number(user["is_active"]) == 0 or user["is_active"] is False:

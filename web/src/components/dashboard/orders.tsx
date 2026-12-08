@@ -123,7 +123,7 @@ export function OrdersTable({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search order, customer, invoice…"
-              className="h-11 w-full rounded-full border border-line-2 bg-white/80 pl-10 pr-4 text-sm placeholder:text-faint focus:border-brand focus:outline-none"
+              className="h-11 w-full rounded-full border border-line-2 bg-white/80 pl-10 pr-4 text-base placeholder:text-faint sm:text-sm focus:border-brand focus:outline-none"
             />
           </label>
         </div>

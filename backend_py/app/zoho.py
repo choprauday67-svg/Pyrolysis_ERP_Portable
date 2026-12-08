@@ -303,14 +303,31 @@ def void_invoice(zoho_invoice_id: str) -> None:
 
 
 def void_quietly(zoho_invoice_id: str) -> bool:
-    """Voids after the ERP could not store an issued invoice. Logs loudly on failure."""
+    """Voids after the ERP could not store an issued invoice. On failure it logs
+    loudly and keeps a row in zoho_void_failures (audit M8), which the Admin can
+    list and retry (/api/invoices/zoho-void-failures)."""
     try:
         void_invoice(zoho_invoice_id)
         return True
-    except ZohoError:
+    except ZohoError as err:
         log.error("Zoho invoice %s was issued but not stored in the ERP and could not be voided; "
                   "void it in Zoho Invoice", zoho_invoice_id)
+        record_void_failure(zoho_invoice_id, str(err))
         return False
+
+
+def record_void_failure(zoho_invoice_id: str, error: str) -> None:
+    """Never raises: the caller is already handling another failure."""
+    try:
+        from .db import transaction
+        from .sqlcompat import execute
+
+        with transaction() as conn:
+            execute(conn, "INSERT INTO zoho_void_failures (zoho_invoice_id, last_error) VALUES (?, ?) "
+                          "ON CONFLICT (zoho_invoice_id) DO UPDATE SET last_error = EXCLUDED.last_error, "
+                          "resolved_at = NULL", [str(zoho_invoice_id), error[:500]])
+    except Exception:  # noqa: BLE001
+        log.exception("Could not record the unvoided Zoho invoice %s", zoho_invoice_id)
 
 
 def payment_mode(method: Any) -> str:

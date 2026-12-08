@@ -160,7 +160,7 @@ export function WorkersView() {
         ) : !rows.length ? (
           <Empty>{q ? "No workers match your search." : "No workers yet."}</Empty>
         ) : (
-          <Table head={["Worker", "Designation", "Phone", "Monthly salary", "Pending advance", "Status", ...(isAdmin ? [""] : [])]} minWidth="48rem">
+          <Table head={["Worker", "Designation", "Phone", "Monthly salary", "Pending advance", "Status", ...(isAdmin ? [""] : [])]} minWidth="48rem" stickyActions={isAdmin}>
             <tbody>
               {rows.map((w) => (
                 <tr key={w.id} className="border-b border-line last:border-0">

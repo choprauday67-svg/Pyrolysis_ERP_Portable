@@ -12,8 +12,9 @@ Anything else is refused before connecting. DATABASE_URL, POSTGRES_URL and
 backend/.env are never used to choose the database (backend/.env is still read
 for JWT_SECRET, which the app settings require). The connection string and
 password are never printed; the password is read from the environment only.
-If the email already exists the account is made an active Admin, the password
-is replaced and all its existing sessions are ended (token_version + 1).
+If the email already exists the script refuses, unless --promote-existing is
+given: then the account is made an active Admin, the password is replaced and
+all its existing sessions are ended (token_version + 1).
 
 Exit status: 0 done, 1 refused or failed.
 
@@ -43,13 +44,15 @@ def host_matches(host: str, expected: str) -> bool:
     return "." in host and endpoint == expected
 
 
-def select_target(argv: list[str] | None = None) -> str:
-    """Check the arguments and return the connection string; raises ValueError when refused."""
+def select_target(argv: list[str] | None = None) -> tuple[str, bool]:
+    """Check the arguments; returns (connection string, promote_existing). Raises ValueError when refused."""
     ap = argparse.ArgumentParser(description="Create or promote an Admin on one explicitly named database.")
     ap.add_argument("--url-env", required=True, metavar="NAME",
                     help="environment variable holding the database URL")
     ap.add_argument("--expect-host", required=True, metavar="HOST",
                     help="host (or Neon endpoint id) the URL must point at")
+    ap.add_argument("--promote-existing", action="store_true",
+                    help="if the email already has an account, make it an Admin and replace its password")
     a = ap.parse_args(argv)
     url = (os.environ.get(a.url_env) or "").strip()
     if not url:
@@ -63,11 +66,11 @@ def select_target(argv: list[str] | None = None) -> str:
     if not host_matches(host, a.expect_host):
         raise ValueError(f"{a.url_env} points at host {host or '?'}, not {a.expect_host!r}; refusing to connect")
     print(f"Target: host {host}, database {(urlsplit(url).path or '/').lstrip('/') or '?'}")
-    return url
+    return url, a.promote_existing
 
 
 def main(argv: list[str] | None = None) -> int:
-    url = select_target(argv)
+    url, promote_existing = select_target(argv)
     # Pin the app's database to the checked URL before app.config loads backend/.env
     # (load_dotenv never overrides a variable that is already set).
     os.environ["DATABASE_URL"] = url
@@ -95,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
     hashed = hash_password(password)
     with transaction() as conn:
         rows = execute(conn, "SELECT id FROM users WHERE LOWER(TRIM(email)) = ?", [email])
+        if rows and not promote_existing:
+            raise ValueError(f"{email} already has an account (id {rows[0]['id']}); nothing was changed. "
+                             "Pass --promote-existing to make it an Admin and replace its password.")
         if rows:
             execute(conn, "UPDATE users SET role = 'Admin', is_active = 1, password = ?, "
                           "token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",

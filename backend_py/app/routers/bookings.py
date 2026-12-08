@@ -10,6 +10,7 @@ controllers/bookingController.js and models/bookingModel.js (Phase 3 / C5).
   GET   /api/bookings/:id/events          Accountant  order history
   POST  /api/bookings/:id/accept          Admin       accept + issue the GST invoice
   POST  /api/bookings/:id/reject          Admin
+  POST  /api/bookings/:id/refund          Admin       record the refund of a refund-due order (audit M3)
   PATCH /api/bookings/:id/status          Admin       Processing / Shipped / Completed / Cancelled
   GET   /api/bookings/:id                 signed in   own order, or Admin/Accountant
   GET   /api/bookings/:id/invoice         signed in   the order's invoice PDF: own order, or Admin/Accountant
@@ -25,6 +26,7 @@ Order rules (unchanged):
   Shipped --complete--> Completed
   before Shipped --reject / cancel--> Rejected / Cancelled; a Paid order gets
       refund_due = 1 and its invoice is cancelled
+  refund_due = 1 --record refund (Admin, UTR/reference)--> refund_due = 0, refunded_at set
 Every change is a compare-and-set on (status, payment_status) inside a
 transaction that also writes booking_events; a lost race is a 409. Shipping
 takes the 'stock' advisory lock (shared with Node), checks stock, marks the
@@ -41,11 +43,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from .. import gst, zoho, zoho_sync
+from .. import gst, payment_details, zoho, zoho_sync
 from ..auth import CurrentUser, get_current_user, require_admin, require_roles
 from ..dates import today_local
 from ..db import advisory_lock, connection, transaction
-from ..intl import to_locale_string_en_in
+from ..intl import inr_amount, to_locale_string_en_in
 from ..pdf import data as pdf_data
 from ..pdf.invoice import generate_invoice_pdf
 from ..invoice_numbering import next_invoice_number
@@ -54,7 +56,7 @@ from ..jsonutil import (UNDEFINED, api_response, error_response, js_get, js_numb
 from ..money import gst_breakdown, round2
 from ..sqlcompat import execute
 from ..stock import current_stock
-from ..validation import LIMITS, clean_text, is_valid_payment_reference
+from ..validation import LIMITS, check_date, clean_text, is_valid_payment_reference
 from .invoices import cancel_invoice_row, create_invoice_row, create_item_row, get_invoice
 
 log = logging.getLogger("pyrolysis.bookings")
@@ -221,6 +223,16 @@ def _mark_shipped(conn, booking_id, reason) -> int:
             WHERE id = ? AND COALESCE(stock_deducted, 0) = 0
               AND status IN ('Accepted', 'Processing') AND payment_status = 'Paid' AND invoice_id IS NOT NULL
         """, [_or_none(reason), booking_id])["affectedRows"]
+
+
+def _payment_methods() -> list[str]:
+    """Methods a buyer may submit now (UPI, Cash; bank transfer once bank details exist)."""
+    keys = [k for ks in payment_details.FIELDS.values() for k in ks]
+    with connection() as conn:
+        rows = execute(conn, "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("
+                       + ", ".join("?" for _ in keys) + ")", keys)
+    return payment_details.payment_methods(payment_details.from_settings(
+        {r["setting_key"]: r["setting_value"] for r in rows}))
 
 
 def _read(fn, *args):
@@ -397,7 +409,7 @@ def create_booking(request: Request, user: CurrentUser = Depends(buyer)):
                 "user_id": user.id, "product_type": product_type, "quantity": num_qty, "unit_price": rate,
                 "taxable_amount": taxable_amount, "tax_amount": tax_amount, "grand_total": grand_total,
                 "payment_status": payment_status,
-                "payment_method": payment_method if js_truthy(payment_method) else "Bank Transfer / NEFT",
+                "payment_method": payment_method if js_truthy(payment_method) else payment_details.UPI_METHOD,
                 "payment_reference": clean_ref, "payment_amount": grand_total, "status": order_status,
                 "delivery_address": delivery_address if js_truthy(delivery_address) else None,
                 "notes": notes if js_truthy(notes) else None,
@@ -488,6 +500,10 @@ def submit_payment(booking_id: str, request: Request, user: CurrentUser = Depend
         _, method_err = clean_text(payment_method, field="Payment method", max=LIMITS["paymentMethod"])
         if method_err:
             return error_response(400, method_err)
+        allowed = _payment_methods()
+        method = js_trim(payment_method) if isinstance(payment_method, str) and js_trim(payment_method) else allowed[0]
+        if method not in allowed:
+            return error_response(400, f"Payment method must be one of: {', '.join(allowed)}")
 
         if (booking["payment_status"] not in ("Pending", "Failed")
                 or booking["status"] not in ("Pending Payment", "Pending Approval")):
@@ -499,8 +515,6 @@ def submit_payment(booking_id: str, request: Request, user: CurrentUser = Depend
                 message = f"Payment cannot be submitted for an order that is {js_string(booking['status'])}."
             return _conflict(message, booking)
 
-        method = payment_method if js_truthy(payment_method) else (
-            booking["payment_method"] if js_truthy(booking["payment_method"]) else "Bank Transfer / NEFT")
         with transaction() as conn:
             _apply_transition(conn, booking, {
                 "payment_method": method,
@@ -547,7 +561,7 @@ def verify_payment(booking_id: str, user: CurrentUser = Depends(accountant)):
         updated = _read(get_booking, booking_id)
         return api_response({
             "success": True,
-            "message": f"Payment of ₹{to_locale_string_en_in(js_number(expected))} verified successfully",
+            "message": f"Payment of ₹{inr_amount(js_number(expected))} verified successfully",
             "booking": updated,
         })
     return _handle(booking_id, "Failed to verify payment", "Verify payment", run)
@@ -717,6 +731,52 @@ def reject_booking(booking_id: str, request: Request, user: CurrentUser = Depend
             "booking": updated,
         })
     return _handle(booking_id, "Failed to reject order", "Reject booking", run)
+
+
+@router.post("/{booking_id}/refund")
+def record_refund(booking_id: str, request: Request, user: CurrentUser = Depends(require_admin)):
+    """Audit M3: the Admin records that a refund-due order's payment was returned.
+    Compare-and-set on refund_due = 1, with a booking_events row, in one transaction."""
+    def run():
+        booking = _read(get_booking, booking_id)
+        if not booking:
+            return error_response(404, "Booking not found")
+        if js_truthy(booking.get("refunded_at")) and not js_truthy(booking.get("refund_due")):
+            return api_response({"success": True, "message": "The refund for this order is already recorded",
+                                 "booking": booking})
+        if not js_truthy(booking.get("refund_due")):
+            return _conflict("No refund is due for this order.", booking)
+
+        body = request.state.body
+        reference = js_get(body, "refund_reference")
+        if not (isinstance(reference, str) and is_valid_payment_reference(reference)):
+            return error_response(400, "Refund UTR / reference must be 6-40 letters, digits, '_', '-' or '/'")
+        refund_date = js_get(body, "refund_date")
+        if refund_date is UNDEFINED or refund_date is None or refund_date == "":
+            refund_date = today_local()
+        elif check_date(refund_date, field="Refund date"):
+            return error_response(400, check_date(refund_date, field="Refund date"))
+        elif refund_date[:10] > today_local():
+            return error_response(400, "Refund date cannot be in the future")
+        note, err = clean_text(js_get(body, "note"), field="Note", max=LIMITS["notes"])
+        if err:
+            return error_response(400, err)
+
+        ref = js_trim(reference)
+        with transaction() as conn:
+            changed = execute(conn, """UPDATE bookings
+                SET refund_due = 0, refund_reference = ?, refund_date = ?, refund_note = ?,
+                    refunded_at = CURRENT_TIMESTAMP, refunded_by = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND refund_due = 1""",
+                              [ref, refund_date[:10], note or None, user.id, booking["id"]])["affectedRows"]
+            if changed != 1:
+                raise OrderConflict(STALE_MESSAGE)
+            _log_event(conn, booking["id"], "refund", from_status=booking["status"], to_status=booking["status"],
+                       from_payment_status=booking["payment_status"], to_payment_status=booking["payment_status"],
+                       actor_id=user.id, note=f"Refund {ref} on {refund_date[:10]}" + (f": {note}" if note else ""))
+        updated = _read(get_booking, booking_id)
+        return api_response({"success": True, "message": f"Refund {ref} recorded", "booking": updated})
+    return _handle(booking_id, "Failed to record the refund", "Record refund", run)
 
 
 def _commodity(product_type: Any):

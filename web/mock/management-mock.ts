@@ -172,10 +172,16 @@ export const mockSettings = () => Object.entries(settingsStore).map(([setting_ke
 const PD_FIELDS: Record<string, string> = { account_holder: "BANK_ACCOUNT_HOLDER", bank_name: "BANK_NAME", account_number: "BANK_ACCOUNT_NO", ifsc: "BANK_IFSC", branch: "BANK_BRANCH", upi_id: "UPI_ID" };
 const PD_LABELS: Record<string, string> = { account_holder: "Beneficiary name", bank_name: "Bank name", account_number: "Account number", ifsc: "IFSC", branch: "Branch", upi_id: "UPI ID" };
 const PD_BANK = ["account_holder", "bank_name", "account_number", "ifsc"];
-function paymentSummary() {
+export function paymentSummary() {
   const data = Object.fromEntries(Object.entries(PD_FIELDS).map(([f, k]) => [f, settingsStore[k]?.trim() || null]));
   const missing = PD_BANK.filter((f) => !data[f]);
-  return { data, bank_configured: missing.length === 0, upi_configured: Boolean(data.upi_id), missing: missing.map((f) => PD_LABELS[f]) };
+  return {
+    data,
+    bank_configured: missing.length === 0,
+    upi_configured: Boolean(data.upi_id),
+    missing: missing.map((f) => PD_LABELS[f]),
+    payment_methods: ["UPI", "Cash", ...(missing.length === 0 ? ["Bank Transfer / NEFT"] : [])],
+  };
 }
 function validatePayment(b: Record<string, unknown>): [Record<string, string>, string | null] {
   const c = Object.fromEntries(Object.keys(PD_FIELDS).map((f) => [f, b[f] == null ? "" : String(b[f]).trim()]));

@@ -102,6 +102,7 @@ function UserMenu({ more }: { more: NavItem[] }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label={`Account menu for ${user.name}`}
         className="focus-ring flex h-11 items-center gap-2 rounded-full bg-white/70 py-1 pl-1 pr-3 shadow-lift hover:bg-white"
       >
         <span className="grid size-9 place-items-center rounded-full bg-brand-strong text-sm font-bold text-white">{initials(user.name)}</span>
@@ -188,7 +189,7 @@ export default function Dashboard() {
     <ToastProvider>
     <ConfirmProvider>
     <PayrollNoticesProvider enabled={user.role === "Admin"}>
-    <div className="mesh min-h-dvh pb-28 md:pb-10">
+    <div className="mesh min-h-dvh pb-28 lg:pb-10">
       <a
         href="#main"
         className="sr-only z-50 rounded-full bg-white px-4 py-2 font-semibold text-ink focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -200,7 +201,7 @@ export default function Dashboard() {
           <NavLink to="/dashboard" className="focus-ring rounded-full" aria-label="Harit Mangal portal home">
             <Wordmark />
           </NavLink>
-          <nav aria-label="Portal" className="hidden rounded-full bg-navy p-1 shadow-lift md:flex">
+          <nav aria-label="Portal" className="hidden rounded-full bg-navy p-1 shadow-lift lg:flex">
             {nav.map((n) => (
               <NavLink
                 key={n.to}
@@ -246,8 +247,8 @@ export default function Dashboard() {
         </Routes>
       </main>
 
-      {/* Mobile bottom navigation (≤ 4 items) */}
-      <nav aria-label="Portal" className="fixed inset-x-3 bottom-3 z-40 md:hidden">
+      {/* Phone and tablet bottom navigation (≤ 4 items) */}
+      <nav aria-label="Portal" className="fixed inset-x-3 bottom-3 z-40 lg:hidden">
         <div className="mx-auto flex max-w-md justify-around rounded-full bg-navy p-1.5 shadow-pop">
           {nav.map((n) => (
             <NavLink

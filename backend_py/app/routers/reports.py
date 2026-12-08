@@ -32,6 +32,7 @@ from ..finance import monthly_estimated_production_cost, monthly_financial_snaps
 from ..jsonutil import api_response, error_response, js_number, js_string, js_to_fixed, js_truthy, node_rows
 from ..pdf.gst_report import gst_sales_pdf
 from ..sqlcompat import execute
+from ..validation import spreadsheet_text
 
 log = logging.getLogger("pyrolysis.reports")
 router = APIRouter(prefix="/api/reports")
@@ -201,7 +202,7 @@ def gst_sales(request: Request, user: CurrentUser = Depends(accountant)):
 def _escape_csv(value: Any) -> str:
     if value is None:
         return ""
-    s = js_string(value)
+    s = spreadsheet_text(js_string(value))  # audit L4: no formula injection
     if any(ch in s for ch in (",", '"', "\n", "\r")):
         return '"' + s.replace('"', '""') + '"'
     return s

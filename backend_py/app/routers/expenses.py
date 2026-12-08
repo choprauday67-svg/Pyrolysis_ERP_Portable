@@ -8,8 +8,8 @@ controllers/expenseController.js and models/expenseModel.js (removed).
   DELETE /api/expenses/:id  Admin                {success, message:'Expense record removed'} | 404
 Unchanged on purpose: a failure returns 500 with the error text, as the
 Express controller did (PostgreSQL's message for database errors); see
-docs/KNOWN_ISSUES.md. PUT sets type, amount and date from the body as given
-(missing ones become NULL and fail in the database), as before.
+docs/KNOWN_ISSUES.md. PUT sets type, amount and date from the body as given.
+Audit M4: amount must be a number > 0 and date a real YYYY-MM-DD date (400).
 Salary advances (type 'salary_advance', migration 006) are created, voided and
 deducted only through /api/payroll (Admin): here POST/PUT refuse that type (400)
 and PUT/DELETE refuse an advance's row (409), so its balance can't drift. The
@@ -29,6 +29,7 @@ from ..db import connection, transaction
 from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_truthy
 from ..payroll import ADVANCE_EXPENSE_TYPE
 from ..sqlcompat import db_error_message, execute
+from ..validation import check_date, read_amount
 
 log = logging.getLogger("pyrolysis.expenses")
 router = APIRouter(prefix="/api/expenses")
@@ -59,6 +60,12 @@ def _locked_row(conn, expense_id: str) -> str | None:
     if rows[0].get("type") == ADVANCE_EXPENSE_TYPE:
         return ADVANCE_ROW_MESSAGE
     return PAYROLL_ROW_MESSAGE if int(rows[0].get("payroll") or 0) else None
+
+
+def _invalid(amount: Any, date: Any) -> str | None:
+    """Audit M4: a positive amount and a real date (a negative expense would inflate profit)."""
+    _, err = read_amount(amount, field="Amount")
+    return err or check_date(date)
 
 
 def _failure(err: Exception):
@@ -96,6 +103,9 @@ def create_expense(request: Request, _: CurrentUser = Depends(require_roles("Acc
             return error_response(400, "Please provide type, amount, and date")
         if type_ == ADVANCE_EXPENSE_TYPE:
             return error_response(400, ADVANCE_TYPE_MESSAGE)
+        invalid = _invalid(amount, date)
+        if invalid:
+            return error_response(400, invalid)
         with transaction() as conn:
             new_id = execute(conn, "INSERT INTO expenses (type, amount, date) VALUES (?, ?, ?)",
                              [type_, amount, date])["insertId"]
@@ -111,6 +121,9 @@ def update_expense(expense_id: str, request: Request, _: CurrentUser = Depends(r
         type_, amount, date = _fields(request.state.body, "data")
         if type_ == ADVANCE_EXPENSE_TYPE:
             return error_response(400, ADVANCE_TYPE_MESSAGE)
+        invalid = _invalid(amount, date)
+        if invalid:
+            return error_response(400, invalid)
         with transaction() as conn:
             locked = _locked_row(conn, expense_id)
             if locked:

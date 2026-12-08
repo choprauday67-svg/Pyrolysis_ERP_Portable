@@ -246,7 +246,7 @@ function AdvanceItem({ item, month, row, isAdmin, onChanged }: { item: PayrollIt
               <label className="sr-only" htmlFor={`amt-${item.id}-${month}`}>
                 Amount to deduct
               </label>
-              <Input id={`amt-${item.id}-${month}`} type="number" min="0.01" step="0.01" max={toNum(item.remaining)} value={amount} onChange={(e) => setAmount(e.target.value)} className="h-9 w-32" />
+              <Input id={`amt-${item.id}-${month}`} type="number" min="0.01" step="0.01" max={toNum(item.remaining)} value={amount} onChange={(e) => setAmount(e.target.value)} className="h-10 w-32 sm:h-9" />
               <Button size="sm" variant="dark" disabled={busy} onClick={deduct}>
                 {busy && <Spinner />}
                 Confirm

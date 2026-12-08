@@ -10,16 +10,16 @@
  * The buttons mirror backend_py/app/routers/bookings.py; the server decides.
  * A 409 means the order changed meanwhile: the sheet reloads it.
  */
-import { Ban, Banknote, CheckCircle2, CircleX, Cog, FileCheck2, FileDown, History, PackageCheck, Truck } from "lucide-react";
+import { Ban, Banknote, CheckCircle2, CircleDollarSign, CircleX, Cog, FileCheck2, FileDown, History, PackageCheck, Truck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { COMPANY_STATE_CODE, PAYMENT_METHODS, PAYMENT_REF_RE } from "@/lib/company";
+import { COMPANY, COMPANY_STATE_CODE, PAYMENT_REF_RE } from "@/lib/company";
 import { dateShort, inr, qty } from "@/lib/format";
 import type { Booking, BookingActionResponse, BookingEvent, PaymentDetailsResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DownloadButton, errText, Field, Input, Select, Sheet, Spinner, useConfirm, useToast } from "./kit";
+import { DownloadButton, errText, Field, Input, Sheet, Spinner, useConfirm, useToast } from "./kit";
 import { orderRef, StatusBadge, unitFor } from "./orders";
 import { PaymentDetailsWarning } from "./settings";
 import { ErrorState, Skeleton, useApi } from "./widgets";
@@ -38,7 +38,9 @@ function nextStep(o: Booking, role: string): { text: string; tone: "info" | "war
         ? buyer
           ? "This order was closed after payment. Your payment will be refunded."
           : "Closed after payment: a refund is due to the buyer."
-        : `This order was ${o.status.toLowerCase()}.`,
+        : o.refunded_at
+          ? `This order was ${o.status.toLowerCase()} and the payment was refunded${o.refund_reference ? ` (${o.refund_reference})` : ""}.`
+          : `This order was ${o.status.toLowerCase()}.`,
     };
   }
   if (o.status === "Completed") return { tone: "ok", text: "Delivered and completed." };
@@ -48,7 +50,9 @@ function nextStep(o: Booking, role: string): { text: string; tone: "info" | "war
   if (pay === "Pending")
     return { tone: "warn", text: buyer ? "Pay the amount below and submit the transaction reference to confirm your order." : "Waiting for the buyer to pay and submit the transaction reference." };
   if (pay === "Pending Verification")
-    return { tone: "info", text: buyer ? "Payment submitted. The plant is checking it with the bank." : "Check this transaction reference against the bank statement, then verify or reject it." };
+    return o.payment_method === "Cash"
+      ? { tone: "info", text: buyer ? "Payment submitted. The plant is checking the cash receipt." : "Check this receipt number against the cash book, then verify or reject it." }
+      : { tone: "info", text: buyer ? "Payment submitted. The plant is checking it with the bank." : "Check this transaction reference against the bank statement, then verify or reject it." };
   if (pay === "Paid" && !o.invoice_id)
     return { tone: "info", text: buyer ? "Payment verified. The plant will accept the order and issue your GST invoice." : role === "Admin" ? "Payment verified. Accept the order to issue the GST invoice." : "Payment verified. Waiting for the Admin to accept the order." };
   if (o.status === "Accepted" || o.status === "Processing")
@@ -67,6 +71,7 @@ const ACTION_LABEL: Record<string, string> = {
   complete: "Completed",
   reject: "Order rejected",
   cancel: "Order cancelled",
+  refund: "Refund recorded",
 };
 
 function Row({ k, v }: { k: string; v: ReactNode }) {
@@ -153,6 +158,7 @@ export function OrderSheet({
   const canShip = admin && ["Accepted", "Processing"].includes(o.status) && pay === "Paid" && Boolean(o.invoice_id);
   const canComplete = admin && o.status === "Shipped";
   const canClose = admin && BEFORE_SHIPPING.includes(o.status);
+  const canRefund = admin && Boolean(o.refund_due);
   const step = nextStep(o, role);
 
   const verify = async () => {
@@ -160,7 +166,7 @@ export function OrderSheet({
       title: `Verify payment for ${ref}?`,
       body: (
         <>
-          Confirm that <strong>{inr(o.grand_total)}</strong> with reference <strong>{o.payment_reference || "—"}</strong> has arrived in the bank account. The
+          Confirm that <strong>{inr(o.grand_total)}</strong> with reference <strong>{o.payment_reference || "—"}</strong> {o.payment_method === "Cash" ? "was received at the plant counter" : "has arrived in the bank account"}. The
           order is then ready to be accepted.
         </>
       ),
@@ -217,9 +223,24 @@ export function OrderSheet({
     else run("cancel", `/api/bookings/${o.id}/status`, { status: "Cancelled", reason }, "PATCH");
   };
 
+  const recordRefund = async () => {
+    const reference = await confirm({
+      title: `Record the refund for ${ref}?`,
+      body: (
+        <>
+          Confirm that <strong>{inr(o.payment_amount ?? o.grand_total)}</strong> was paid back to the buyer. Enter the bank UTR / reference of the refund
+          (6–40 letters, digits, _ - /). This can't be undone.
+        </>
+      ),
+      confirmLabel: "Record refund",
+      reasonLabel: "Refund UTR / reference",
+    });
+    if (typeof reference === "string") run("refund", `/api/bookings/${o.id}/refund`, { refund_reference: reference.trim() });
+  };
+
   const working = busy !== null;
   const footer =
-    o.invoice_id || canVerify || canAccept || canProcess || canShip || canComplete ? (
+    o.invoice_id || canVerify || canAccept || canProcess || canShip || canComplete || canRefund ? (
       <>
         {o.invoice_id ? (
           <DownloadButton url={`/api/bookings/${o.id}/invoice`} name={`${invoiceNo || ref}.pdf`} size="md">
@@ -263,6 +284,12 @@ export function OrderSheet({
             Mark completed
           </Button>
         )}
+        {canRefund && (
+          <Button onClick={recordRefund} disabled={working}>
+            {busy === "refund" ? <Spinner /> : <CircleDollarSign aria-hidden />}
+            Record refund
+          </Button>
+        )}
       </>
     ) : undefined;
 
@@ -273,6 +300,9 @@ export function OrderSheet({
           <StatusBadge status={o.status} />
           {pay && <span className="rounded-full bg-navy/[0.06] px-2.5 py-1 text-xs font-semibold text-muted">Payment: {pay}</span>}
           {Boolean(o.refund_due) && <span className="rounded-full bg-amber-soft px-2.5 py-1 text-xs font-bold text-amber-ink">Refund due</span>}
+          {!o.refund_due && o.refunded_at && (
+            <span className="rounded-full bg-navy/[0.06] px-2.5 py-1 text-xs font-semibold text-muted">Refunded{o.refund_reference ? ` · ${o.refund_reference}` : ""}</span>
+          )}
           <span className="text-sm text-faint">Placed {dateShort(o.created_at)}</span>
         </div>
 
@@ -354,14 +384,17 @@ export function OrderSheet({
 }
 
 function PaymentForm({ order, busy, onSubmit }: { order: Booking; busy: boolean; onSubmit: (body: { payment_method: string; payment_reference: string }) => Promise<boolean> }) {
-  const [method, setMethod] = useState<string>(
-    order.payment_method && (PAYMENT_METHODS as readonly string[]).includes(order.payment_method) ? order.payment_method : PAYMENT_METHODS[0],
-  );
+  const res = useApi<PaymentDetailsResponse>("/api/settings/payment-details");
+  // UPI and Cash always; bank transfer only once the Admin has saved bank details (server decides).
+  const methods = res.data?.payment_methods ?? ["UPI", "Cash"];
+  const [picked, setPicked] = useState<string>();
+  const method = picked && methods.includes(picked) ? picked : methods.includes(order.payment_method ?? "") ? order.payment_method! : methods[0];
   const [refNo, setRefNo] = useState("");
   const [error, setError] = useState<string>();
+  const cash = method === "Cash";
   const submit = async () => {
     const v = refNo.trim();
-    if (!v) return setError("Enter the bank UTR or transaction reference");
+    if (!v) return setError(cash ? "Enter the cash receipt number" : "Enter the UPI / bank transaction reference");
     if (!PAYMENT_REF_RE.test(v)) return setError("6–40 letters, digits, '_', '-' or '/'");
     setError(undefined);
     if (await onSubmit({ payment_method: method, payment_reference: v })) setRefNo("");
@@ -378,21 +411,31 @@ function PaymentForm({ order, busy, onSubmit }: { order: Booking; busy: boolean;
         <p className="font-bold text-ink">Pay for this order</p>
         <p className="text-lg font-extrabold tabular-nums text-ink">{inr(order.grand_total)}</p>
       </div>
-      <PayTo />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Payment method">
-          {(p) => (
-            <Select {...p} value={method} onChange={(e) => setMethod(e.target.value)}>
-              {PAYMENT_METHODS.map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Bank UTR / transaction reference" error={error} hint="Shown on your bank or UPI receipt.">
-          {(p) => <Input {...p} value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="e.g. UTR123456789012" autoComplete="off" maxLength={40} />}
-        </Field>
+      <div role="radiogroup" aria-label="Payment method" className="flex flex-wrap gap-2">
+        {methods.map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={method === m}
+            onClick={() => setPicked(m)}
+            className={cn(
+              "focus-ring inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold transition-colors",
+              method === m ? "bg-navy text-white" : "bg-navy/[0.05] text-muted hover:text-ink",
+            )}
+          >
+            {m}
+          </button>
+        ))}
       </div>
+      <PayTo res={res} method={method} order={order} />
+      <Field
+        label={cash ? "Cash receipt number" : method === "UPI" ? "UPI transaction ID / UTR" : "Bank UTR / transaction reference"}
+        error={error}
+        hint={cash ? "From the receipt the plant counter gives you." : "Shown on your UPI app or bank receipt."}
+      >
+        {(p) => <Input {...p} value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={cash ? "e.g. RCPT-0012" : "e.g. 412345678901"} autoComplete="off" maxLength={40} />}
+      </Field>
       <Button type="submit" disabled={busy} className="w-full sm:w-auto">
         {busy ? <Spinner /> : <CheckCircle2 aria-hidden />}
         Submit for verification
@@ -436,13 +479,42 @@ function Timeline({ state }: { state: ReturnType<typeof useApi<{ success: boolea
   );
 }
 
-/** The plant's payment details from GET /api/settings/payment-details (set by the Admin; no defaults). */
-function PayTo() {
-  const res = useApi<PaymentDetailsResponse>("/api/settings/payment-details");
+/** Where to pay for the chosen method, from GET /api/settings/payment-details (set by the Admin; no defaults). */
+function PayTo({ res, method, order }: { res: ReturnType<typeof useApi<PaymentDetailsResponse>>; method: string; order: Booking }) {
   if (res.loading && !res.data) return <Skeleton className="h-24" />;
   if (res.error) return <ErrorState message={res.error} onRetry={res.reload} />;
   const r = res.data;
-  if (!r || (!r.bank_configured && !r.upi_configured)) return <PaymentDetailsWarning />;
+  const box = "rounded-xl bg-navy/[0.04] p-3 text-sm";
+  if (method === "Cash") {
+    return (
+      <p className={cn(box, "text-muted")}>
+        Pay <span className="font-semibold text-ink">{inr(order.grand_total)}</span> in cash at the plant counter
+        ({COMPANY.location}) and enter the receipt number below. The accountant confirms it before the order is accepted.
+      </p>
+    );
+  }
+  if (method === "UPI") {
+    const upi = r?.data.upi_id;
+    if (!upi) {
+      return (
+        <p role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900">
+          The plant’s UPI ID is not set up yet. Please choose Cash or contact the plant before paying.
+        </p>
+      );
+    }
+    const link = `upi://pay?${new URLSearchParams({ pa: upi, pn: COMPANY.name, am: Number(order.grand_total).toFixed(2), cu: "INR", tn: `Order ${orderRef(order)}` })}`;
+    return (
+      <div className={cn(box, "space-y-2")}>
+        <p className="text-xs font-semibold uppercase tracking-wider text-faint">Pay by UPI to</p>
+        <p className="break-all font-mono text-base font-semibold text-ink">{upi}</p>
+        <a href={link} className="focus-ring inline-flex h-11 items-center gap-2 rounded-full bg-brand px-4 font-semibold text-white hover:bg-brand-strong">
+          Open UPI app to pay {inr(order.grand_total)}
+        </a>
+        <p className="text-xs text-faint">On a phone this opens GPay, PhonePe, Paytm or your bank’s app with the amount filled in.</p>
+      </div>
+    );
+  }
+  if (!r?.bank_configured) return <PaymentDetailsWarning missing={r?.missing} />;
   const d = r.data;
   const row = (k: string, v: string | null, mono = false) =>
     v ? (
@@ -452,18 +524,13 @@ function PayTo() {
       </>
     ) : null;
   return (
-    <dl className="rounded-xl bg-navy/[0.04] p-3 text-sm">
+    <dl className={box}>
       <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-faint">Pay to</p>
       <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        {r.bank_configured && (
-          <>
-            {row("Beneficiary", d.account_holder)}
-            {row("Bank", d.branch ? `${d.bank_name}, ${d.branch}` : d.bank_name)}
-            {row("Account", d.account_number, true)}
-            {row("IFSC", d.ifsc, true)}
-          </>
-        )}
-        {row("UPI", d.upi_id, true)}
+        {row("Beneficiary", d.account_holder)}
+        {row("Bank", d.branch ? `${d.bank_name}, ${d.branch}` : d.bank_name)}
+        {row("Account", d.account_number, true)}
+        {row("IFSC", d.ifsc, true)}
       </div>
     </dl>
   );

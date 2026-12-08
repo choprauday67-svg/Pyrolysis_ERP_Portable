@@ -22,6 +22,7 @@ from ..auth import CurrentUser, require_admin, require_roles
 from ..db import connection, transaction
 from ..jsonutil import UNDEFINED, api_response, error_response, js_get, js_number, js_truthy
 from ..sqlcompat import JsError, error_text, execute
+from ..validation import check_date, read_amount
 
 log = logging.getLogger("pyrolysis.inventory")
 router = APIRouter(prefix="/api/inventory")
@@ -41,6 +42,12 @@ def _fields(body: Any, holder: str):
         raise JsError(f"Cannot destructure property 'supplier_id' of '{holder}' as it is "
                       f"{'undefined' if body is UNDEFINED else 'null'}.")
     return tuple(js_get(body, k) for k in ("supplier_id", "weight", "type", "date"))
+
+
+def _invalid(weight: Any, date: Any) -> str | None:
+    """Audit M4: a positive weight and a real date (a negative receipt would hide tyre stock)."""
+    _, err = read_amount(weight, field="Weight")
+    return err or check_date(date)
 
 
 def _failure(err: Exception):
@@ -96,6 +103,9 @@ def create_inventory(request: Request, _: CurrentUser = Depends(require_admin)):
         supplier_id, weight, type_, date = _fields(request.state.body, "req.body")
         if not (js_truthy(weight) and js_truthy(type_) and js_truthy(date)):
             return error_response(400, "Please provide weight, type, and date")
+        invalid = _invalid(weight, date)
+        if invalid:
+            return error_response(400, invalid)
         with transaction() as conn:
             new_id = execute(conn, "INSERT INTO inventory (supplier_id, weight, type, date) VALUES (?, ?, ?, ?)",
                              [supplier_id, weight, type_, date])["insertId"]
@@ -110,6 +120,9 @@ def update_inventory(entry_id: str, request: Request,
                      _: CurrentUser = Depends(require_admin)):
     try:
         supplier_id, weight, type_, date = _fields(request.state.body, "data")
+        invalid = _invalid(weight, date)
+        if invalid:
+            return error_response(400, invalid)
         with transaction() as conn:
             affected = execute(conn, "UPDATE inventory SET supplier_id = ?, weight = ?, type = ?, date = ? WHERE id = ?",
                                [supplier_id, weight, type_, date, entry_id])["affectedRows"]

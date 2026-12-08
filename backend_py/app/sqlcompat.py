@@ -23,7 +23,7 @@ SELECT_RE = re.compile(r"^\s*(SELECT|WITH)\b", re.IGNORECASE)
 INSERT_RE = re.compile(r"^\s*INSERT\b", re.IGNORECASE)
 INSERT_TABLE_RE = re.compile(r'^\s*INSERT\s+INTO\s+"?([A-Za-z_][A-Za-z0-9_]*)"?', re.IGNORECASE)
 RETURNING_RE = re.compile(r"\bRETURNING\b", re.IGNORECASE)
-TABLES_WITHOUT_ID = {"settings", "live_rates", "invoice_sequences"}
+TABLES_WITHOUT_ID = {"settings", "live_rates", "invoice_sequences", "zoho_void_failures"}
 
 
 def _to_sqlalchemy(sql: str) -> str:

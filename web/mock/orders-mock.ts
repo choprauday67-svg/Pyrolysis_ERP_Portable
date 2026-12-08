@@ -5,7 +5,7 @@
  * invoice PDF. Same role rules, messages and 409s as the server, in memory.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { mockSettings } from "./management-mock.ts";
+import { mockSettings, paymentSummary } from "./management-mock.ts";
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -186,7 +186,7 @@ export async function handleOrders(
       tax_amount: tax,
       grand_total: r2(taxable + tax),
       payment_status: "Pending",
-      payment_method: "Bank Transfer / NEFT",
+      payment_method: "UPI",
       payment_reference: null,
       payment_amount: r2(taxable + tax),
       status: "Pending Payment",
@@ -240,6 +240,9 @@ export async function handleOrders(
     const ref = typeof b.payment_reference === "string" ? b.payment_reference.trim() : "";
     if (!ref) return bad("Transaction / UTR reference number is required");
     if (!REF_RE.test(ref)) return bad("Transaction / UTR reference must be 6-40 letters, digits, '_', '-' or '/'");
+    const allowed = paymentSummary().payment_methods;
+    const method = typeof b.payment_method === "string" && b.payment_method.trim() ? b.payment_method.trim() : allowed[0];
+    if (!allowed.includes(method)) return bad(`Payment method must be one of: ${allowed.join(", ")}`);
     if (!["Pending", "Failed"].includes(o.payment_status) || !["Pending Payment", "Pending Approval"].includes(o.status)) {
       return conflict(
         o.payment_status === "Pending Verification"
@@ -250,7 +253,7 @@ export async function handleOrders(
         o,
       );
     }
-    Object.assign(o, { payment_method: String(b.payment_method || o.payment_method), payment_reference: ref, payment_amount: o.grand_total, payment_status: "Pending Verification", status: "Pending Approval", payment_date: now() });
+    Object.assign(o, { payment_method: method, payment_reference: ref, payment_amount: o.grand_total, payment_status: "Pending Verification", status: "Pending Approval", payment_date: now() });
     log(o, "submit_payment", user, from);
     return ok("Payment details submitted for Admin verification", o);
   }
@@ -261,7 +264,7 @@ export async function handleOrders(
       return conflict(o.payment_status === "Pending" ? "The buyer has not submitted payment details yet." : `Payment cannot be verified while the order is ${o.status} (payment ${o.payment_status}).`, o);
     Object.assign(o, { payment_status: "Paid", payment_verified_at: now(), payment_amount: o.grand_total, status: o.status === "Pending Payment" ? "Pending Approval" : o.status });
     log(o, "verify_payment", user, from);
-    return ok(`Payment of ₹${Number(o.grand_total).toLocaleString("en-IN")} verified successfully`, o);
+    return ok(`Payment of ₹${Number(o.grand_total).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} verified successfully`, o);
   }
   if (action === "/reject-payment" && m === "POST") {
     if (!staff) return deny();
@@ -291,6 +294,15 @@ export async function handleOrders(
     if (!BEFORE_SHIPPING.includes(o.status)) return conflict(`An order that is ${o.status} cannot be rejected.`, o);
     close("Rejected", String((await readBody(req)).reason ?? "").trim() || "Order rejected by plant administration");
     return ok(o.refund_due ? "Order has been rejected. The payment is marked for refund." : "Order has been rejected", o);
+  }
+  if (action === "/refund" && m === "POST") {
+    if (user.role !== "Admin") return deny();
+    if (!o.refund_due) return conflict("No refund is due for this order.", o);
+    const reference = String((await readBody(req)).refund_reference ?? "").trim();
+    if (!/^[A-Za-z0-9_/-]{6,40}$/.test(reference)) return bad("Refund UTR / reference must be 6-40 letters, digits, '_', '-' or '/'");
+    Object.assign(o, { refund_due: 0, refund_reference: reference, refund_date: now().slice(0, 10), refunded_at: now() });
+    log(o, "refund", user, from, `Refund ${reference}`);
+    return ok(`Refund ${reference} recorded`, o);
   }
   if (action === "/status" && m === "PATCH") {
     if (user.role !== "Admin") return deny();

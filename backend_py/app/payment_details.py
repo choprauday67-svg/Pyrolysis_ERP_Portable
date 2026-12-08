@@ -64,6 +64,21 @@ def from_settings(settings: dict[str, Any]) -> dict[str, str | None]:
     return out
 
 
+# Ways a buyer may pay (2026-12-08 owner decision): UPI and Cash always; bank
+# transfer only once complete bank details are saved in Settings → Payment details.
+UPI_METHOD = "UPI"
+CASH_METHOD = "Cash"
+BANK_METHOD = "Bank Transfer / NEFT"
+
+
+def payment_methods(details: dict[str, str | None]) -> list[str]:
+    """The payment methods a buyer can choose now, in display order."""
+    methods = [UPI_METHOD, CASH_METHOD]
+    if all(details.get(f) for f in BANK_REQUIRED):
+        methods.append(BANK_METHOD)
+    return methods
+
+
 def summary(details: dict[str, str | None]) -> dict[str, Any]:
     """The read-only answer for buyers and staff: the details plus what is missing."""
     missing = [f for f in BANK_REQUIRED if not details.get(f)]
@@ -72,6 +87,7 @@ def summary(details: dict[str, str | None]) -> dict[str, Any]:
         "bank_configured": not missing,
         "upi_configured": bool(details.get("upi_id")),
         "missing": [LABELS[f] for f in missing],
+        "payment_methods": payment_methods(details),
     }
 
 

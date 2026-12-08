@@ -130,6 +130,9 @@ export interface Booking {
   delivery_address?: string | null;
   notes?: string | null;
   refund_due?: number | boolean | null;
+  refund_reference?: string | null;
+  refund_date?: string | null;
+  refunded_at?: string | null;
   created_at: string;
   updated_at?: string | null;
   customer_name?: string | null;
@@ -330,6 +333,8 @@ export interface PaymentDetailsResponse {
   upi_configured: boolean;
   /** Labels of the bank fields still missing. */
   missing: string[];
+  /** Methods a buyer can choose now: UPI and Cash, plus bank transfer once bank details are saved. */
+  payment_methods?: string[];
   message?: string;
 }
 

@@ -158,7 +158,7 @@ export function Sheet({
             </div>
             {/* overflow-x-hidden: Table bleeds into the padding by sm:-mx-6 (24px) and scrolls itself when too wide. */}
             <div className="flex-1 overflow-y-auto overflow-x-hidden p-5">{children}</div>
-            {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line p-4">{footer}</div>}
+            {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line p-4 max-sm:[&>*]:grow max-sm:[&>*]:px-3">{footer}</div>}
           </motion.aside>
         </>
       )}
@@ -253,7 +253,7 @@ export const useConfirm = () => useContext(ConfirmCtx);
 /* ── Form fields ───────────────────────────────────────────────────────────── */
 
 const control =
-  "w-full rounded-2xl border border-line-2 bg-white px-3.5 text-[15px] text-ink placeholder:text-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:bg-navy/[0.04] disabled:text-muted aria-[invalid=true]:border-down";
+  "w-full rounded-2xl border border-line-2 bg-white px-3.5 text-base text-ink sm:text-[15px] placeholder:text-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:bg-navy/[0.04] disabled:text-muted aria-[invalid=true]:border-down";
 
 interface FieldProps {
   id: string;
@@ -317,7 +317,7 @@ export function SearchBox({ value, onChange, label, className }: { value: string
         onChange={(e) => onChange(e.target.value)}
         placeholder={label}
         aria-label={label}
-        className="h-11 w-full rounded-full border border-line-2 bg-white/80 pl-10 pr-4 text-sm text-ink placeholder:text-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+        className="h-11 w-full rounded-full border border-line-2 bg-white/80 pl-10 pr-4 text-base text-ink sm:text-sm placeholder:text-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
       />
     </div>
   );
@@ -327,11 +327,31 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2 aria-hidden className={cn("size-4 animate-spin", className)} />;
 }
 
-/** Table shell with the portal's look; wrap rows in <tbody>. */
-export function Table({ head, children, minWidth = "44rem" }: { head: ReactNode[]; children: ReactNode; minWidth?: string }) {
+/** Table shell with the portal's look; wrap rows in <tbody>.
+ *  `stickyActions`: below md the last column (row actions) stays pinned to the
+ *  right edge while the rest of a wide table scrolls, so Edit/Delete stay
+ *  reachable on phones. */
+export function Table({
+  head,
+  children,
+  minWidth = "44rem",
+  stickyActions = false,
+}: {
+  head: ReactNode[];
+  children: ReactNode;
+  minWidth?: string;
+  stickyActions?: boolean;
+}) {
   return (
     <div className="-mx-5 overflow-x-auto px-5 sm:-mx-6 sm:px-6">
-      <table className="w-full text-left text-sm" style={{ minWidth }}>
+      <table
+        className={cn(
+          "w-full text-left text-sm",
+          stickyActions &&
+            "max-md:[&_tr>*:last-child]:sticky max-md:[&_tr>*:last-child]:-right-5 max-md:[&_tr>*:last-child]:bg-white/85 max-md:[&_tr>*:last-child]:pl-2 max-md:[&_tr>*:last-child]:pr-5 max-md:[&_tr>*:last-child]:backdrop-blur-md max-md:[&_tr>*:last-child]:shadow-[-10px_0_10px_-10px_rgb(15_23_42/0.3)]",
+        )}
+        style={{ minWidth }}
+      >
         <thead>
           <tr className="border-b border-line text-xs font-semibold uppercase tracking-wider text-faint">
             {head.map((h, k) => (

@@ -153,7 +153,7 @@ export default function Login() {
           transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
           className="glass w-full max-w-md rounded-[2rem] p-7 sm:p-9"
         >
-          <Link to="/" className="focus-ring mb-6 inline-flex items-center gap-2 rounded-full text-sm font-semibold text-muted hover:text-ink lg:hidden">
+          <Link to="/" className="focus-ring mb-6 inline-flex min-h-10 items-center gap-2 rounded-full text-sm font-semibold text-muted hover:text-ink lg:hidden">
             <ArrowLeft aria-hidden className="size-4" />
             Back to website
           </Link>
@@ -231,7 +231,7 @@ export default function Login() {
             <button
               type="button"
               onClick={() => switchMode(mode === "signin" ? "register" : "signin")}
-              className="focus-ring rounded font-semibold text-brand-ink underline-offset-4 hover:underline"
+              className="focus-ring inline-flex min-h-10 items-center rounded px-1 font-semibold text-brand-ink underline-offset-4 hover:underline"
             >
               {mode === "signin" ? "Register as a buyer" : "Sign in"}
             </button>

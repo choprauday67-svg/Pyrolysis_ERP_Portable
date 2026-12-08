@@ -55,9 +55,10 @@ LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "b
                     "monthly-profit", "excel", "product-revenue", "expenses", "gst-sales", "commodities", "price",
                     "history", "histories", "valuation", "calculate", "health", "zoho-sync",
                     "payment-details", "bank-details", "notifications", "advances", "deduct", "defer",
-                    "void", "actions", "approve"}
+                    "void", "actions", "approve", "refund", "zoho-void-failures", "retry"}
 
-CSP_REPORT_ONLY = "; ".join([
+# Audit M7: enforced (it was report-only). The React build has no inline scripts.
+CSP = "; ".join([
     "default-src 'self'",
     # Phase 6 React build: bundled scripts and fonts; inline styles from motion;
     # stock photos from images.unsplash.com (src/lib/media.ts).
@@ -78,7 +79,7 @@ STATIC_HEADERS = {
     "referrer-policy": "strict-origin-when-cross-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
     "cross-origin-opener-policy": "same-origin",
-    "content-security-policy-report-only": CSP_REPORT_ONLY,
+    "content-security-policy": CSP,
 }
 
 
@@ -248,6 +249,15 @@ class BodyMiddleware:
         except _BadBody as bad:
             await error_response(bad.status, bad.message)(scope, receive, send)
             return
+
+        # Audit L5: the input guard covers query strings too (any method).
+        query = scope.get("query_string", b"").decode("latin-1")
+        if query:
+            params = parse_urlencoded_body(query.encode("latin-1"))
+            problem = find_problem(params, "query", 0)
+            if problem:
+                await error_response(400, problem)(scope, receive, send)
+                return
 
         if scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             problem = find_problem(body, "body", 0)

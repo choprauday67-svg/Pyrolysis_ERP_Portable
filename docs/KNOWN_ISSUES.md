@@ -7,6 +7,31 @@ where they have been overtaken. Code at `12b1084` (`phase-1-security`, not
 pushed). Production still runs the September 2026 deployment (Express,
 pre-Phase 1).
 
+### Staging rehearsal (2026-12-08)
+
+Done on `staging-phase0` only (Production untouched), per `docs/DATA_CLEANUP_PLAN.md`:
+backup branch `backup-staging-pre-cleanup-20261208` (`br-gentle-wildflower-ae6umlhm`)
+→ 006 + 007 applied (`migration_status.py`: 001–007 all present; `staging_app_phase1`
+already had data privileges on the new tables and sequences through default privileges,
+no grants needed) → cleanup script (every business/user table 0, identities restarted,
+`rate_history` re-seeded, bank/UPI rows removed; company settings, `live_rates`,
+`commodity_prices` kept) → `create_admin.py` (refuses a wrong host, a weak password and
+an existing email; created Admin id 1) → API and browser checks against Staging
+(order → UPI/Cash payment → Accountant verify → Admin accept → first invoice
+`INV202612-0001`, ship/complete, reject + refund, dispatch at price 0, Settings UPI entry,
+payroll, permission denials; mobile 390 px and desktop 1440 px, no overflow or console errors).
+Staging now holds only the rehearsal test rows (accounts `*.rehearsal@harit.test`,
+5 orders, 2 invoices, 3 sales, 1 batch, 1 worker); run the cleanup script again to empty it.
+
+Payment methods (2026-12-08): buyers can pay by **UPI** or **Cash**; **Bank Transfer /
+NEFT** is offered only once all bank fields are saved (`payment_details.payment_methods`,
+enforced on `POST /api/bookings/:id/payment`). The UPI ID is entered by the Admin in
+Settings → Payment details (not synced from Zoho); the buyer gets a `upi://pay` link with
+the amount, no QR image. Cash still needs a receipt number as the reference. The form
+cannot blank all payment details at once ("Enter the bank account details, a UPI ID, or
+both"): the Admin replaces a UPI ID, it is removed only in the database. Dispatches from
+the plant controls are recorded at price 0.
+
 ### Database migrations
 
 | Migration | What the code needs it for | `staging-phase0` | Production |
@@ -16,6 +41,8 @@ pre-Phase 1).
 | 003 business rules | orders (`billing_*`, `refund_due`, `booking_events`), invoice numbers (`invoice_sequences`), GST (`place_of_supply`), cancel, shipping (`sales.booking_id`) | applied 2026-12-06 | **not applied** |
 | 004 rate history | `POST /api/rates` (writes history in the same transaction), `GET /api/rates/history` (rates screen, dashboards) | applied 2026-12-07 | **not applied** |
 | 005 Zoho | only when the `ZOHO_*` keys are set (every `zoho_*` write is behind `zoho.enabled()`) | applied 2026-12-07 | **not applied** |
+| 006 workers / payroll | `/api/workers`, `/api/payroll`, salary-advance expenses (commit `b37db8e`) | applied 2026-12-08 | **not applied** |
+| 007 refunds / Zoho void failures | `POST /api/bookings/:id/refund` (audit M3); `zoho_void_failures` written only when a Zoho void fails (M8) | applied 2026-12-08 | **not applied** |
 
 Without 001 nobody can sign in or use the API; without 003 orders and invoice
 issuing fail. **All of 001–005 are needed in production before the Phase 6
@@ -74,12 +101,86 @@ a fake catalog) and on staging:
   connection code (psycopg, TLS, read-only session) has not run against Neon
   yet: that needs the connection string in an environment variable.
 
+### Final audit remediation (2026-12-07, uncommitted on `phase-1-security`)
+
+Fixed in code: H1 (server-side GST, 1-paisa check), M1 (no invoice cancel for
+Shipped/Completed orders), M2 (Paid order invoices stay Paid), M3 (Admin
+refund recording, migration 007), M4 (amount/date validation on expenses,
+tyre receipts and sales; manual sales checked against stock under the `stock`
+lock; order-created sales rows locked), M5 (dummy bcrypt for unknown emails),
+M6 (lockout per email + network; 50 per email from any network), M7 (CSP
+enforced in `vercel.json` and `app/middleware.py`), M8 (`zoho_void_failures`,
+Admin list/retry), L1 (attempt recorded before the check), L2 (bad stored hash
+→ 401), L3 (non-numeric `…_id` → 400), L4 (CSV/xlsx formula neutralising;
+payroll PDF text escaped), L5 (query strings guarded), L6
+(`create_admin.py --promote-existing`), L7 (Python 3.12 via `.python-version`
+and the `Dockerfile`), L8 (CLAUDE.md / README). H2 and M9 need production
+access (below).
+
+Final release pass (2026-12-07, also uncommitted): manual invoices no longer
+require a phone (the form marked it optional and saved customers may have
+none; a blank phone is stored as NULL); the "payment verified" message shows
+2 decimals; phone/tablet layout fixes (invoice cards on phones, pinned row
+actions on wide tables, 16px form fields so iOS does not zoom, 40px small
+buttons on phones, top navigation from 1024px so tablets no longer scroll
+sideways, labelled account menu). Data cleanup plan: `docs/DATA_CLEANUP_PLAN.md`
+(not executed).
+
+**Production-specific verification (needs approval and production access):**
+
+1. H2: run `scripts/migration_status.py --label production` (read-only), then
+   Neon backup branch → 001…007 in order → deploy. Foreign-key name checked
+   read-only on 2026-12-07: Production's key is `bookings_user_id_fkey`
+   (CASCADE), so 003 replaces it as intended. Production has none of the
+   001–007 tables yet. Full order of work: `docs/DATA_CLEANUP_PLAN.md`.
+2. M9: confirm the role in Production's `DATABASE_URL`. If it is the owner
+   (`neondb_owner`), create a data-only role and switch the env var:
+
+   ```sql
+   CREATE ROLE prod_app LOGIN PASSWORD '<generated in Neon>';
+   GRANT CONNECT ON DATABASE neondb TO prod_app;
+   GRANT USAGE ON SCHEMA public TO prod_app;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO prod_app;
+   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO prod_app;
+   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO prod_app;   -- strftime()
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO prod_app;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO prod_app;
+   ```
+
+   Migrations keep running as the owner role. (Staging already uses
+   `staging_app_phase1` this way.)
+3. M7: the CSP is enforced from this commit on; open every screen of the
+   Preview once with the browser console open and confirm no CSP violations
+   before promoting.
+4. L7: the local venv is Python 3.11; run the final checks on 3.12 (Vercel's
+   minimum) as well.
+
+**Decisions taken in the code (confirm or change):**
+
+- Sales outside the order flow: only stock-tracked products (`Oil`,
+  `Pyrolysis Oil`, `Carbon Black`, `Steel`, `Steel Wire`, `Recovered Steel
+  Wire`, `Scrap Steel Wire`, `Gas`, `Tyres`); a dispatch larger than stock is
+  refused.
+- The Dispatch form (Plant log) sends no `price_per_unit`, which
+  `POST /api/sales` requires from an Admin, so it answers 400 (found during
+  the audit, not changed): decide whether dispatches are priced (form field)
+  or default to 0.
+- Sign-in limits: 5 per email per network, 20 per network, 50 per email from
+  any network in 15 minutes (all overridable by environment variables).
+- Invoices without `tax_percent` are taxed at 18%; `tax_percent` still accepts
+  any value 0–28 (not only the GST slabs).
+- A refund is recorded once, with a 6–40 character bank reference; it can't be
+  edited afterwards (a correction would need a new action).
+- Commit `b37db8e` was authored with the placeholder e-mail
+  `YOUR_GITHUB_EMAIL`; fix `git config user.email` before pushing (and amend
+  only with the owner's approval).
+
 ### Preview blockers (before a Vercel preview is trusted)
 
-1. Vercel project settings not reviewed: framework preset/output directory
-   for `web/dist` (no `outputDirectory` in `vercel.json`; the rewrites assume
-   `/web/dist/...` is served), Node version for `npm ci`, the Python
-   function's bundle size (`reportlab`, fonts, `openpyxl`) and cold start.
+1. (Updated 2026-12-07) `vercel.json` now sets `outputDirectory: web/dist`;
+   see CLAUDE.md "Deployment" for what was verified on Preview. Still to
+   confirm on the final Preview: Python 3.12 runtime, function bundle size /
+   cold start, and no CSP violations now that the policy is enforced.
 2. The preview must use the `staging-phase0` connection string, never
    production; Preview-scoped env vars (`DATABASE_URL`, `JWT_SECRET`) not set
    or checked yet. Leave the `ZOHO_*` keys unset.
@@ -89,8 +190,8 @@ a fake catalog) and on staging:
 
 ### Production blockers
 
-1. Migrations 001–005 on production (table above), after a Neon backup
-   branch; 003 in the cutover window.
+1. Migrations 001–007 on production (table above), after a Neon backup
+   branch; 003 in the cutover window. 006 and 007 on staging first.
 2. A successful preview check (blockers above and Phase 5 pending checks 1–3).
 3. Admin enters the real bank/UPI details after the deploy (none exist on
    staging; production not checked). Until then buyers see the warning.
@@ -106,7 +207,8 @@ a fake catalog) and on staging:
   understated; see below): correct, credit/debit note, or leave.
 - Whether to switch on Zoho Invoice (then: test organisation first, tax
   groups, number prefix that cannot clash with `INVyyyymm-nnnn`).
-- Refunds are only a flag (`refund_due`); is a refund record/action needed?
+- ~~Refunds are only a flag~~: the Admin now records refunds (audit M3,
+  migration 007).
 - Buyers can't cancel their own orders; keep that?
 - Invoice series per month vs per financial year.
 - Staging test data cleanup (incl. orders 138–148), and when.

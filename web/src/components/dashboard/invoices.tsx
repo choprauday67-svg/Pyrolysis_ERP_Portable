@@ -107,7 +107,7 @@ export function InvoicesView() {
                 aria-selected={filter === f}
                 onClick={() => setFilter(f)}
                 className={cn(
-                  "focus-ring inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors",
+                  "focus-ring inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors sm:h-9",
                   filter === f ? "bg-navy text-white" : "bg-navy/[0.05] text-muted hover:text-ink",
                 )}
               >
@@ -126,6 +126,9 @@ export function InvoicesView() {
         ) : shown.length === 0 ? (
           <Empty>{all.length ? "No invoices match your filter." : "No invoices yet. Create the first one with “New invoice”."}</Empty>
         ) : (
+          <>
+          {/* Desktop table */}
+          <div className="hidden md:block">
           <Table head={["Invoice", "Date", "Customer", "Taxable", "GST", "Total", "Status"]}>
             <tbody>
               {shown.map((inv) => (
@@ -152,6 +155,33 @@ export function InvoicesView() {
               ))}
             </tbody>
           </Table>
+          </div>
+          {/* Mobile cards: the whole card opens the invoice */}
+          <ul className="space-y-2 md:hidden">
+            {shown.map((inv) => (
+              <li key={inv.id}>
+                <button
+                  type="button"
+                  onClick={() => setOpenId(inv.id)}
+                  className="focus-ring w-full rounded-2xl bg-white/60 p-4 text-left hover:bg-white/80"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="min-w-0 truncate font-bold text-ink">{inv.payment_status === "Draft" ? "Draft" : inv.invoice_number}</p>
+                    <InvoiceBadge status={String(inv.payment_status)} />
+                  </div>
+                  <p className="mt-1 truncate text-sm text-muted">
+                    {dateShort(inv.invoice_date)} · {inv.customer_name}
+                    {inv.booking_id ? " · from an order" : ""}
+                  </p>
+                  <p className="mt-1 text-sm font-semibold tabular-nums text-ink">
+                    {inr(inv.total_amount)}
+                    <span className="font-normal text-faint"> incl. GST {inr(gstOf(inv))}</span>
+                  </p>
+                </button>
+              </li>
+            ))}
+          </ul>
+          </>
         )}
       </Card>
 
@@ -407,15 +437,22 @@ interface Line {
 }
 const newLine = (): Line => ({ key: Date.now() + Math.random(), product_description: "", quantity: "1", rate: "", tax_percent: 18 });
 
+// Whole paise, rounded like backend_py/app/money.py (toPrecision(15), then half away
+// from zero), so the preview equals what the server stores; it rejects a gap over 1 paisa.
+const paise = (n: number) => {
+  const c = Number(n.toPrecision(15));
+  return Number.isFinite(c) ? Math.sign(c) * Math.round(Math.abs(c)) || 0 : 0;
+};
+
 function lineTax(l: Line, inter: boolean) {
-  const taxable = round2(toNum(l.quantity) * toNum(l.rate));
-  const r = l.tax_percent / 100;
+  const tp = paise(toNum(l.quantity) * toNum(l.rate) * 100);
+  const taxable = tp / 100;
   if (inter) {
-    const igst = round2(taxable * r);
-    return { taxable, cgst: 0, sgst: 0, igst, total: round2(taxable + igst) };
+    const igst = paise((tp * l.tax_percent) / 100);
+    return { taxable, cgst: 0, sgst: 0, igst: igst / 100, total: (tp + igst) / 100 };
   }
-  const half = round2(taxable * (r / 2));
-  return { taxable, cgst: half, sgst: half, igst: 0, total: round2(taxable + half * 2) };
+  const half = paise((tp * (l.tax_percent / 2)) / 100);
+  return { taxable, cgst: half / 100, sgst: half / 100, igst: 0, total: (tp + half * 2) / 100 };
 }
 
 function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
@@ -590,7 +627,7 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
                   role="radio"
                   aria-checked={inter === o.v}
                   onClick={() => setInter(o.v)}
-                  className={cn("focus-ring h-9 rounded-full px-3 text-xs font-semibold", inter === o.v ? "bg-white text-ink shadow-lift" : "text-muted")}
+                  className={cn("focus-ring h-10 rounded-full sm:h-9 px-3 text-xs font-semibold", inter === o.v ? "bg-white text-ink shadow-lift" : "text-muted")}
                 >
                   {o.l}
                 </button>

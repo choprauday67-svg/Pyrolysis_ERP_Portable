@@ -8,7 +8,7 @@ PostgreSQL database. **PostgreSQL is the only supported database.**
 
 ## Quick Start
 
-1. Install Python 3.11 or later from https://www.python.org/.
+1. Install Python 3.12 (the version Vercel and Docker use) from https://www.python.org/.
 2. Get a PostgreSQL connection string: a Neon development/staging branch, or a
    local PostgreSQL. Never point development or tests at the production branch.
 3. Copy `backend/.env.example` to `backend/.env` and set at least:
@@ -41,6 +41,7 @@ set TARGET_DATABASE_URL=postgresql://...the database to change...
 set ADMIN_EMAIL=you@example.com
 set ADMIN_PASSWORD=your-own-strong-password
 .venv\Scripts\python scripts\create_admin.py --url-env TARGET_DATABASE_URL --expect-host <its host or Neon endpoint id>
+REM add --promote-existing only to turn an EXISTING account into an Admin (it replaces that password)
 ```
 
 The script never picks the database from `DATABASE_URL` or `backend/.env`: it

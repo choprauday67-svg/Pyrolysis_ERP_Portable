@@ -201,7 +201,7 @@ export function PlaceOrderView() {
               Place order
             </Button>
             <p className="mt-3 text-xs text-faint">
-              Next: pay by bank transfer or UPI and submit the transaction reference. The GST invoice is issued once the payment is verified and the order accepted.
+              Next: pay by UPI or in cash at the plant, then submit the UPI transaction ID or cash receipt number. The GST invoice is issued once the payment is verified and the order accepted.
             </p>
           </Card>
         </form>

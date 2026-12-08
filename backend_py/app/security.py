@@ -36,12 +36,26 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: Any) -> bool:
-    """bcryptjs.compare(): throws for a non-string hash, false for a hash of the wrong length."""
-    if not isinstance(stored, str):
-        raise TypeError("Illegal arguments: string, " + type(stored).__name__)
-    if len(stored) != 60:
+    """False for a missing, non-string or malformed hash (audit L2: it used to
+    raise, which turned a damaged account row into a 500)."""
+    if not isinstance(stored, str) or len(stored) != 60:
+        verify_dummy_password(password)  # keep the timing of a real check
         return False
-    return bcrypt.checkpw(_password_bytes(password), stored.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(_password_bytes(password), stored.encode("utf-8"))
+    except ValueError:  # not a bcrypt hash
+        return False
+
+
+_DUMMY_HASH: bytes | None = None
+
+
+def verify_dummy_password(password: str) -> None:
+    """A bcrypt check of the same cost against a throwaway hash (audit M5)."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = bcrypt.hashpw(b"timing-equaliser", bcrypt.gensalt(BCRYPT_ROUNDS))
+    bcrypt.checkpw(_password_bytes(password), _DUMMY_HASH)
 
 
 # ── Token lifetime: the `ms` package rules jsonwebtoken uses ───────────────────

@@ -65,7 +65,7 @@ export function CustomersView() {
         ) : shown.length === 0 ? (
           <Empty>{all.length ? "No customers match your search." : "No customers saved yet."}</Empty>
         ) : (
-          <Table head={["Name", "GSTIN", "Phone", "Address", ""]}>
+          <Table head={["Name", "GSTIN", "Phone", "Address", ""]} stickyActions>
             <tbody>
               {shown.map((c) => (
                 <tr key={c.id} className="border-b border-line last:border-0">

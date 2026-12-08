@@ -11,6 +11,8 @@ controllers/invoiceController.js (Phase 3 / H5 lifecycle).
   DELETE /api/invoices/:id          Admin       {success, message} | 404 | 409
   GET    /api/invoices/:id/pdf      Accountant  application/pdf attachment | 404 | 500 (step 8)
   POST   /api/invoices/:id/zoho-sync Accountant {success, message, zoho_status} | 400 | 404 | 502 (Phase 6)
+  GET    /api/invoices/zoho-void-failures        Admin  Zoho invoices issued but not stored nor voided (M8)
+  POST   /api/invoices/zoho-void-failures/retry  Admin  void them again in Zoho
 
 Zoho Invoice (Phase 6, app/zoho.py, only when the ZOHO_* keys are set): an
 invoice is issued in Zoho first and takes Zoho's number; cancel voids it in
@@ -51,7 +53,7 @@ from ..db import connection, transaction
 from ..invoice_numbering import next_invoice_number
 from ..jsonutil import (UNDEFINED, api_response, error_response, js_date, js_get, js_number, js_string, js_trim,
                         js_truthy)
-from ..money import from_paise, gst_breakdown, percent_of_paise, round2, sum_money, to_paise
+from ..money import gst_breakdown, round2, sum_money, to_paise
 from ..sqlcompat import execute
 from ..pdf import data as pdf_data
 from ..pdf.invoice import generate_invoice_pdf
@@ -63,8 +65,13 @@ accountant = require_roles("Accountant")
 
 ISSUED = ["Pending", "Paid", "Overdue"]
 WRITABLE_STATUSES = ["Draft", *ISSUED]
-ORDER_FINISHED = ["Completed", "Rejected", "Cancelled"]
+# A linked order's invoice may be cancelled only once the order is closed unsupplied.
+ORDER_CLOSED = ["Rejected", "Cancelled"]
+ORDER_DELIVERED = ["Shipped", "Completed"]
 MAX_AMOUNT = 9999999999
+DEFAULT_TAX_PERCENT = 18  # items sent without tax_percent
+TAX_FIELDS = (("taxable_amount", "taxable amount"), ("cgst", "CGST"), ("sgst", "SGST"), ("igst", "IGST"),
+              ("total_amount", "total"))
 
 UPDATE_KEYS = ["customer_id", "customer_name", "gst_number", "address", "phone", "invoice_date",
                "taxable_amount", "cgst", "sgst", "igst", "total_amount", "payment_status", "place_of_supply"]
@@ -181,6 +188,18 @@ def _is_cancelled(inv) -> bool:
     return inv["payment_status"] == "Cancelled"
 
 
+def _unpay_conflict(invoice, target: Any):
+    """409 when a Paid invoice linked to an order would leave Paid (the order stays paid); else None."""
+    if invoice["payment_status"] != "Paid" or target == "Paid":
+        return None
+    order = _read(_order_of, invoice["id"])
+    if not (js_truthy(invoice["booking_id"]) or order):
+        return None
+    ref = order["order_ref"] if order and js_truthy(order["order_ref"]) else invoice.get("order_ref")
+    return _conflict(f"This invoice belongs to order {js_string(ref or '')}, whose payment is verified, so it "
+                     f"cannot be changed from Paid to {js_string(target)}.", invoice)
+
+
 def _base36(n: int) -> str:
     digits = "0123456789abcdefghijklmnopqrstuvwxyz"
     out = ""
@@ -231,22 +250,39 @@ def _normalize_item(item: Any, interstate) -> dict:
         return {"quantity": quantity, "rate": rate, "taxable_amount": b["taxable"], "cgst": b["cgst"],
                 "sgst": b["sgst"], "igst": b["igst"], "total_amount": b["total"], "hsn_code": hsn, "unit": unit}
 
+    # No tax_percent: the default rate (18%). Client tax amounts are never used;
+    # _tax_errors() rejects any that differ from these by more than 1 paisa.
     t = _safe_number(js_get(item, "taxable_amount"))
-    taxable = round2(t if t != 0 else quantity * rate)
-    cgst = round2(_safe_number(js_get(item, "cgst")))
-    sgst = round2(_safe_number(js_get(item, "sgst")))
-    igst = round2(_safe_number(js_get(item, "igst")))
-    if cgst == 0 and sgst == 0 and igst == 0:
-        if interstate:
-            igst = from_paise(percent_of_paise(to_paise(taxable), 18))
-        else:
-            cgst = from_paise(percent_of_paise(to_paise(taxable), 9))
-            sgst = cgst
-    if igst > 0:
-        cgst = 0.0
-        sgst = 0.0
-    return {"quantity": quantity, "rate": rate, "taxable_amount": taxable, "cgst": cgst, "sgst": sgst,
-            "igst": igst, "total_amount": sum_money([taxable, cgst, sgst, igst]), "hsn_code": hsn, "unit": unit}
+    b = gst_breakdown(round2(t if t != 0 else quantity * rate), DEFAULT_TAX_PERCENT,
+                      interstate=js_truthy(interstate))
+    return {"quantity": quantity, "rate": rate, "taxable_amount": b["taxable"], "cgst": b["cgst"],
+            "sgst": b["sgst"], "igst": b["igst"], "total_amount": b["total"], "hsn_code": hsn, "unit": unit}
+
+
+def _tax_errors(items: list, normalized: list) -> list[str]:
+    """Client-sent amounts must be 0 or more and within 1 paisa of the server's figures."""
+    errors: list[str] = []
+    for i, (item, n) in enumerate(zip(items, normalized)):
+        # Without tax_percent, 0 keeps its old meaning "calculate it": a 0 taxable
+        # amount means quantity × rate, and all-zero taxes mean the default rate.
+        no_rate = not _has_value(js_get(item, "tax_percent"))
+        taxes_blank = no_rate and all(_safe_number(js_get(item, k)) == 0 for k in ("cgst", "sgst", "igst"))
+        for key, label in TAX_FIELDS:
+            v = js_get(item, key)
+            if not _has_value(v):
+                continue
+            sent = js_number(v)
+            if sent == 0 and ((no_rate and key == "taxable_amount") or taxes_blank):
+                continue
+            if not math.isfinite(sent) or sent < 0:
+                errors.append(f"Item {i + 1}: {label} must be 0 or more")
+            elif abs(to_paise(sent) - to_paise(n[key])) > 1:
+                rate = js_get(item, "tax_percent")
+                rate = js_number(rate) if _has_value(rate) else DEFAULT_TAX_PERCENT
+                supply = "IGST" if n["igst"] > 0 else "CGST + SGST"
+                errors.append(f"Item {i + 1}: {label} {js_string(sent)} does not match the calculated "
+                              f"{js_string(n[key])} ({js_string(rate)}% GST, {supply})")
+    return errors
 
 
 def _validate_items(items: Any) -> list[str]:
@@ -288,6 +324,12 @@ def _validate_items(items: Any) -> list[str]:
     return errors
 
 
+def _optional_phone(body: dict) -> str | None:
+    phone = body.get("phone", UNDEFINED)
+    text = js_trim(js_string(phone)) if js_truthy(phone) else ""
+    return text or None
+
+
 def _validate_payload(body: dict) -> list[str]:
     """validateInvoicePayload; like Express it defaults body.payment_status to 'Pending'."""
     errors: list[str] = []
@@ -297,8 +339,8 @@ def _validate_payload(body: dict) -> list[str]:
         errors.append("GST number is required")
     if not js_truthy(body.get("address", UNDEFINED)):
         errors.append("Address is required")
-    if not js_truthy(body.get("phone", UNDEFINED)):
-        errors.append("Phone is required")
+    # Phone is optional (the form says so, saved customers may have none and the
+    # column is nullable); a blank one is stored as NULL.
     date = body.get("invoice_date", UNDEFINED)
     if not js_truthy(date):
         errors.append("Invoice date is required")
@@ -364,6 +406,9 @@ def _prepare(body: dict) -> dict:
     if "error" in supply:
         return {"status": 400, "message": supply["error"]}
     normalized = [_normalize_item(item, supply["interstate"]) for item in body["items"]]
+    tax_errors = _tax_errors(body["items"], normalized)
+    if tax_errors:
+        return {"status": 400, "message": ", ".join(tax_errors)}
     return {"supply": supply, "normalized": normalized, "totals": _totals(normalized)}
 
 
@@ -450,6 +495,44 @@ def get_all_invoices(user: CurrentUser = Depends(accountant)):
         return _fail("Unable to fetch invoices", "Invoices fetch error")
 
 
+@router.get("/zoho-void-failures")
+def list_zoho_void_failures(_: CurrentUser = Depends(require_admin)):
+    """Audit M8: invoices Zoho issued that the ERP could not store and could not void."""
+    try:
+        with connection() as conn:
+            rows = execute(conn, "SELECT * FROM zoho_void_failures WHERE resolved_at IS NULL ORDER BY created_at ASC")
+        return api_response({"success": True, "data": rows})
+    except Exception:
+        return _fail("Unable to list Zoho void failures", "Zoho void failures list error")
+
+
+@router.post("/zoho-void-failures/retry")
+def retry_zoho_void_failures(_: CurrentUser = Depends(require_admin)):
+    try:
+        if not zoho.enabled():
+            return error_response(400, "Zoho Invoice is not connected.")
+        with connection() as conn:
+            rows = execute(conn, "SELECT zoho_invoice_id FROM zoho_void_failures WHERE resolved_at IS NULL")
+        voided, failed = 0, 0
+        for row in rows:
+            try:
+                zoho.void_invoice(row["zoho_invoice_id"])
+            except zoho.ZohoError as err:
+                failed += 1
+                with transaction() as conn:
+                    execute(conn, "UPDATE zoho_void_failures SET last_error = ?, attempts = attempts + 1 "
+                                  "WHERE zoho_invoice_id = ?", [str(err)[:500], row["zoho_invoice_id"]])
+                continue
+            voided += 1
+            with transaction() as conn:
+                execute(conn, "UPDATE zoho_void_failures SET resolved_at = CURRENT_TIMESTAMP, "
+                              "attempts = attempts + 1 WHERE zoho_invoice_id = ?", [row["zoho_invoice_id"]])
+        return api_response({"success": True, "voided": voided, "failed": failed,
+                             "message": f"{voided} voided in Zoho Invoice, {failed} still failing"})
+    except Exception:
+        return _fail("Unable to retry Zoho voids", "Zoho void retry error")
+
+
 @router.get("/{invoice_id}")
 def get_invoice_by_id(invoice_id: str, user: CurrentUser = Depends(accountant)):
     try:
@@ -486,7 +569,7 @@ def create_invoice(request: Request, user: CurrentUser = Depends(accountant)):
         data = {
             "customer_id": body.get("customer_id", UNDEFINED),
             "customer_name": body["customer_name"], "gst_number": body["gst_number"],
-            "address": body["address"], "phone": body["phone"],
+            "address": body["address"], "phone": _optional_phone(body),
             "invoice_date": _slice10(body["invoice_date"]),
             **totals,
             "payment_status": body["payment_status"],
@@ -545,6 +628,9 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
                                  "instead; only the payment status can be changed.", invoice)
             if body["payment_status"] == "Draft":
                 return _conflict("An issued invoice cannot be turned back into a draft.", invoice)
+            blocked = _unpay_conflict(invoice, body["payment_status"])
+            if blocked:
+                return blocked
             if body["payment_status"] != invoice["payment_status"]:
                 with transaction() as conn:
                     _update_invoice_row(conn, invoice["id"], {"payment_status": body["payment_status"]})
@@ -557,7 +643,7 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
         data = {
             "customer_id": body.get("customer_id", UNDEFINED),
             "customer_name": body["customer_name"], "gst_number": body["gst_number"],
-            "address": body["address"], "phone": body["phone"],
+            "address": body["address"], "phone": _optional_phone(body),
             "invoice_date": _slice10(body["invoice_date"]),
             **totals,
             "payment_status": body["payment_status"],
@@ -619,6 +705,9 @@ def update_invoice_status(invoice_id: str, request: Request, user: CurrentUser =
             return error_response(404, "Invoice not found")
         if _is_cancelled(invoice):
             return _conflict("This invoice is cancelled and can no longer be changed.", invoice)
+        blocked = _unpay_conflict(invoice, target)
+        if blocked:
+            return blocked
 
         issued_in_zoho = {}
         if _is_draft(invoice) and zoho.enabled():
@@ -685,7 +774,11 @@ def cancel_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
             return _conflict("Drafts are not issued, so they are deleted rather than cancelled.", invoice)
 
         order = _read(_order_of, invoice["id"])
-        if order and order["status"] not in ORDER_FINISHED:
+        if order and order["status"] in ORDER_DELIVERED:
+            return _conflict(f"This invoice belongs to order {js_string(order['order_ref'])}, which is "
+                             f"{js_string(order['status'])}. The goods have been supplied, so the invoice "
+                             "cannot be cancelled.", invoice)
+        if order and order["status"] not in ORDER_CLOSED:
             return _conflict(f"This invoice belongs to order {js_string(order['order_ref'])}, which is "
                              f"{js_string(order['status'])}. Reject or cancel the order instead; that cancels "
                              "its invoice.", invoice)

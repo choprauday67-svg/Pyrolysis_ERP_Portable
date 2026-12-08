@@ -21,6 +21,14 @@ def _group_indian(digits: str) -> str:
     return ",".join(groups) + "," + tail
 
 
+def inr_amount(x: float) -> str:
+    """A rupee amount for messages: Indian digit grouping, always 2 decimals
+    (20602.8 -> "20,602.80")."""
+    d = Decimal(repr(float(x))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    whole, _, frac = format(abs(d), "f").partition(".")
+    return ("-" if d < 0 else "") + _group_indian(whole) + "." + frac
+
+
 def to_locale_string_en_in(x: float) -> str:
     x = float(x)
     if math.isnan(x):

@@ -126,7 +126,7 @@ export function UsersView() {
         ) : shown.length === 0 ? (
           <Empty>No user accounts match your search.</Empty>
         ) : (
-          <Table head={["User", "Role", "Status", "Joined", ""]}>
+          <Table head={["User", "Role", "Status", "Joined", ""]} stickyActions>
             <tbody>
               {shown.map((u) => {
                 const self = me?.id === u.id;

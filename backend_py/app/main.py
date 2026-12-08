@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
@@ -53,6 +54,17 @@ async def lifespan(app: FastAPI):
             market.service.stop()
 
 
+_ID_RE = re.compile(r"[0-9]{1,18}")
+
+
+def numeric_path_ids(request: Request) -> None:
+    """Audit L3: a record id in the path (any `…_id` parameter) must be a whole
+    number; anything else is a 400 instead of a database cast error (500)."""
+    for name, value in request.path_params.items():
+        if name.endswith("_id") and not _ID_RE.fullmatch(str(value)):
+            raise ApiError(400, "Invalid id")
+
+
 def create_app() -> FastAPI:
     cfg = get_settings()  # fails fast without DATABASE_URL / a strong JWT_SECRET
 
@@ -64,7 +76,7 @@ def create_app() -> FastAPI:
                    inventory.router, sales.router, batches.batches_router, batches.production_router,
                    users.router, invoices.router, bookings.router, dashboard.router, analytics.router,
                    reports.router, market_trends.router, workers.router, payroll.router, *auth.routers):
-        app.include_router(router)
+        app.include_router(router, dependencies=[Depends(numeric_path_ids)])
 
     @app.api_route("/api/health", methods=["GET", "HEAD"], include_in_schema=False)
     def health():

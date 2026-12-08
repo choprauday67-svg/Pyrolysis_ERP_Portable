@@ -1,7 +1,15 @@
 """Login / registration throttling — port of backend/services/authThrottle.js
 (Phase 1, H2). State lives in the auth_attempts table (shared by every
 instance); emails are stored as SHA-256 hashes; attempted_at is epoch ms.
-Same limits and environment variables as before.
+Audit M6 / L1 (sign-in):
+  • failures are counted per email AND network (LOGIN_MAX_FAILURES_PER_EMAIL,
+    default 5), per network (LOGIN_MAX_FAILURES_PER_IP, 20) and per email from
+    any network (LOGIN_MAX_FAILURES_PER_EMAIL_ANY_IP, 50), so a stranger can no
+    longer lock someone else out after 5 tries, while a distributed guess at one
+    account still stops at 50;
+  • each attempt is recorded BEFORE the password is checked and the limits are
+    counted including it (begin_login), so parallel requests can't all slip
+    under the limit; a correct password removes the attempt again.
 """
 
 from __future__ import annotations
@@ -26,6 +34,7 @@ RETENTION_MS = 24 * 60 * 60 * 1000
 LIMITS = {
     "loginPerEmail": js_number(os.environ.get("LOGIN_MAX_FAILURES_PER_EMAIL") or 5),
     "loginPerIp": js_number(os.environ.get("LOGIN_MAX_FAILURES_PER_IP") or 20),
+    "loginPerEmailAnyIp": js_number(os.environ.get("LOGIN_MAX_FAILURES_PER_EMAIL_ANY_IP") or 50),
     "registerPerIp": js_number(os.environ.get("REGISTER_MAX_PER_IP") or 5),
 }
 
@@ -71,13 +80,38 @@ def _maybe_prune() -> None:
             execute(conn, "DELETE FROM auth_attempts WHERE attempted_at < ?", [_now_ms() - RETENTION_MS])
 
 
-def login_blocked_for(request: Request, email: str) -> int:
-    since = _now_ms() - WINDOW_MS
-    by_email = _count_since("login_failure", "email_hash", hash_key(email), since)
-    by_ip = _count_since("login_failure", "ip", client_ip(request), since)
-    if by_email >= LIMITS["loginPerEmail"] or by_ip >= LIMITS["loginPerIp"]:
-        return math.ceil(WINDOW_MS / 1000)
-    return 0
+def begin_login(request: Request, email: str) -> tuple[int | None, int]:
+    """Records this attempt as a failure up front, then counts including it.
+    Returns (attempt_id, 0), or (None, seconds) when a limit is exceeded (the
+    attempt is then removed again, so a blocked retry doesn't extend the window)."""
+    email_hash, ip = hash_key(email), client_ip(request)
+    with transaction() as conn:
+        attempt_id = execute(conn, "INSERT INTO auth_attempts (kind, email_hash, ip, attempted_at) VALUES (?, ?, ?, ?)",
+                             ["login_failure", email_hash, ip, _now_ms()])["insertId"]
+    with connection() as conn:
+        row = execute(conn, """SELECT
+                COUNT(CASE WHEN email_hash = ? AND ip = ? THEN 1 END) AS email_ip,
+                COUNT(CASE WHEN email_hash = ? THEN 1 END)            AS email_any,
+                COUNT(CASE WHEN ip = ? THEN 1 END)                    AS by_ip
+              FROM auth_attempts WHERE kind = 'login_failure' AND attempted_at > ?""",
+                      [email_hash, ip, email_hash, ip, _now_ms() - WINDOW_MS])[0]
+    if (js_number(row["email_ip"]) > LIMITS["loginPerEmail"] or js_number(row["by_ip"]) > LIMITS["loginPerIp"]
+            or js_number(row["email_any"]) > LIMITS["loginPerEmailAnyIp"]):
+        forget_attempt(attempt_id)
+        return None, math.ceil(WINDOW_MS / 1000)
+    return attempt_id, 0
+
+
+def forget_attempt(attempt_id: int | None) -> None:
+    if attempt_id is None:
+        return
+    with transaction() as conn:
+        execute(conn, "DELETE FROM auth_attempts WHERE id = ?", [attempt_id])
+
+
+def login_failed(attempt_id: int | None) -> None:
+    """The up-front record stays as the failure."""
+    _maybe_prune()
 
 
 def record_login_failure(request: Request, email: str) -> None:

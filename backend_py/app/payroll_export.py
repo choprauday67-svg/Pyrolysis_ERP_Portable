@@ -10,9 +10,16 @@ from __future__ import annotations
 
 import io
 from typing import Any
+from xml.sax.saxutils import escape
 
 from .jsonutil import js_number
 from .pdf.engine import roboto
+from .validation import spreadsheet_text as _x
+
+
+def _p(v: Any) -> str:
+    """Text for a reportlab Paragraph, which parses markup: & < > are escaped."""
+    return escape(str(v))
 
 ACTION_LABEL = {"deducted": "Deducted", "deferred": "Deferred", None: "Pending review"}
 
@@ -49,7 +56,7 @@ def payroll_workbook(month: str, sheet: list[dict], totals: dict) -> bytes:
     for c in ws[3]:
         c.font = bold
     for r in sheet:
-        ws.append([r["worker"]["name"], r["worker"].get("designation") or "", _num(r["gross_salary"]),
+        ws.append([_x(r["worker"]["name"]), _x(r["worker"].get("designation") or ""), _num(r["gross_salary"]),
                    _num(r["advance_deduction"]), _num(r["net_pay"]), _status(r)])
     ws.append(["Total", "", _num(totals["gross_salary"]), _num(totals["advance_deduction"]),
                _num(totals["net_pay"]), f"{totals['approved']} of {totals['workers']} approved"])
@@ -68,7 +75,7 @@ def payroll_workbook(month: str, sheet: list[dict], totals: dict) -> bytes:
         c.font = bold
     for r in sheet:
         for i in r["items"]:
-            items.append([r["worker"]["name"], i.get("advance_date"), i.get("note") or "", _num(i["amount"]),
+            items.append([_x(r["worker"]["name"]), i.get("advance_date"), _x(i.get("note") or ""), _num(i["amount"]),
                           _num(i["remaining_before"]), _num(i.get("installment_due") or 0),
                           ACTION_LABEL.get(i.get("action"), i.get("action")),
                           _num(i.get("action_amount") or 0), _num(i["remaining"])])
@@ -120,7 +127,7 @@ def payroll_pdf(month: str, sheet: list[dict], totals: dict) -> bytes:
                              "approved for the month", sub), Spacer(1, 6 * mm)]
     rows = [["Worker", "Designation", "Monthly salary", "Advance deduction", "Net pay", "Status"]]
     for r in sheet:
-        rows.append([Paragraph(str(r["worker"]["name"]), cell), Paragraph(str(r["worker"].get("designation") or ""), cell),
+        rows.append([Paragraph(_p(r["worker"]["name"]), cell), Paragraph(_p(r["worker"].get("designation") or ""), cell),
                      _money(r["gross_salary"]), _money(r["advance_deduction"]), _money(r["net_pay"]), _status(r)])
     rows.append(["Total", "", _money(totals["gross_salary"]), _money(totals["advance_deduction"]),
                  _money(totals["net_pay"]), f"{totals['approved']} of {totals['workers']} approved"])
@@ -129,8 +136,8 @@ def payroll_pdf(month: str, sheet: list[dict], totals: dict) -> bytes:
     item_rows = [["Worker", "Advance date", "Note", "Balance before", "Installment due", "Deducted", "Action"]]
     for r in sheet:
         for i in r["items"]:
-            item_rows.append([Paragraph(str(r["worker"]["name"]), cell), str(i.get("advance_date") or ""),
-                              Paragraph(str(i.get("note") or ""), cell), _money(i["remaining_before"]),
+            item_rows.append([Paragraph(_p(r["worker"]["name"]), cell), str(i.get("advance_date") or ""),
+                              Paragraph(_p(i.get("note") or ""), cell), _money(i["remaining_before"]),
                               _money(i.get("installment_due") or 0), _money(i.get("action_amount") or 0),
                               ACTION_LABEL.get(i.get("action"), str(i.get("action")))])
     story += [Spacer(1, 4 * mm), Paragraph("Salary advances due this month", h2)]

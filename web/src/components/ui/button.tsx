@@ -17,7 +17,7 @@ export const buttonVariants = cva(
         ghost: "bg-transparent text-ink hover:bg-white/60",
       },
       size: {
-        sm: "h-9 px-3.5 text-sm",
+        sm: "h-10 px-3.5 text-sm sm:h-9",
         md: "h-11 px-5 text-sm",
         lg: "h-12 px-6 text-base",
         icon: "size-11",
