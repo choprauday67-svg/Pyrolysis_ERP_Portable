@@ -84,7 +84,7 @@ function orderInvoice(o: Order) {
       product_type: o.product_type,
       order_ref: o.order_ref,
     },
-    items: [{ product_description: o.product_type, quantity: o.quantity, unit, rate: o.unit_price, tax_percent: 18, taxable_amount: o.taxable_amount, ...tax, total_amount: o.grand_total }],
+    items: [{ product_description: o.product_type, hsn_code: /carbon/i.test(o.product_type) ? "28030010" : /steel|wire/i.test(o.product_type) ? "72044900" : /oil/i.test(o.product_type) ? "27101990" : null, quantity: o.quantity, unit, rate: o.unit_price, tax_percent: 18, taxable_amount: o.taxable_amount, ...tax, total_amount: o.grand_total }],
     settings: mockSettings(),
   };
 }

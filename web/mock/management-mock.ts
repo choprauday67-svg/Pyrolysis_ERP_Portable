@@ -43,6 +43,7 @@ interface Item {
   quantity: number;
   rate: number;
   tax_percent: number;
+  hsn_code?: string | null;
   taxable_amount: number;
   cgst: number;
   sgst: number;
@@ -69,13 +70,19 @@ interface Inv {
   booking_id: number | null;
   zoho_invoice_id?: string | null;
   zoho_status?: string | null;
+  transport_name?: string | null;
+  vehicle_number?: string | null;
+  station?: string | null;
+  eway_bill_number?: string | null;
+  gr_rr_number?: string | null;
 }
 const invoices: Inv[] = [];
 const items: Item[] = [];
 let seq = 37;
 const issuedNumber = () => `INV${today().slice(0, 7).replace("-", "")}-${String(++seq).padStart(4, "0")}`;
 
-function build(id: number, gst: string, lines: { product_description: string; quantity: number; rate: number; tax_percent: number }[]) {
+const hsnOf = (p: string) => (/carbon/i.test(p) ? "28030010" : /steel|wire/i.test(p) ? "72044900" : /oil/i.test(p) ? "27101990" : null);
+function build(id: number, gst: string, lines: { product_description: string; quantity: number; rate: number; tax_percent: number; hsn_code?: string | null }[]) {
   const inter = gst.slice(0, 2) !== COMPANY_STATE;
   const rows = lines.map((l) => {
     const taxable = r2(l.quantity * l.rate);
@@ -83,7 +90,7 @@ function build(id: number, gst: string, lines: { product_description: string; qu
     const half = r2(taxable * (t / 2));
     const igst = inter ? r2(taxable * t) : 0;
     const cgst = inter ? 0 : half;
-    return { id: ++nextId, invoice_id: id, ...l, taxable_amount: taxable, cgst, sgst: cgst, igst, total_amount: r2(taxable + cgst * 2 + igst) };
+    return { id: ++nextId, invoice_id: id, ...l, hsn_code: l.hsn_code === undefined ? hsnOf(l.product_description) : l.hsn_code, taxable_amount: taxable, cgst, sgst: cgst, igst, total_amount: r2(taxable + cgst * 2 + igst) };
   });
   const sum = (k: "taxable_amount" | "cgst" | "sgst" | "igst" | "total_amount") => r2(rows.reduce((a, x) => a + x[k], 0));
   return { rows, totals: { taxable_amount: sum("taxable_amount"), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), total_amount: sum("total_amount") }, inter };
@@ -276,7 +283,7 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
     const { rows, totals, inter } = build(
       id,
       gst,
-      lines.map((l) => ({ product_description: String(l.product_description), quantity: Number(l.quantity), rate: Number(l.rate), tax_percent: Number(l.tax_percent) })),
+      lines.map((l) => ({ product_description: String(l.product_description), quantity: Number(l.quantity), rate: Number(l.rate), tax_percent: Number(l.tax_percent), hsn_code: String(l.hsn_code ?? "").trim() || null })),
     );
     const number = status === "Draft" ? `DRAFT-${Date.now()}` : issuedNumber();
     items.push(...rows);
@@ -294,6 +301,9 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       place_of_supply: inter ? gst.slice(0, 2) : COMPANY_STATE,
       cancel_reason: null,
       booking_id: null,
+      ...Object.fromEntries(
+        (["transport_name", "vehicle_number", "station", "eway_bill_number", "gr_rr_number"] as const).map((k) => [k, String(b[k] ?? "").trim() || null]),
+      ),
     });
     return send(res, 201, { success: true, invoice: invoices[0], invoice_number: number }), true;
   }

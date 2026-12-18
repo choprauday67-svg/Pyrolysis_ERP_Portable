@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS invoices (
     zoho_invoice_id TEXT,                        -- Zoho Invoice link (migration 005)
     zoho_contact_id TEXT,
     zoho_status     TEXT,                        -- sent | paid | void | payment_pending | void_pending
+    transport_name   TEXT,                       -- dispatch details printed on the invoice (migration 008)
+    vehicle_number   TEXT,
+    station          TEXT,
+    eway_bill_number TEXT,
+    gr_rr_number     TEXT,
     created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
