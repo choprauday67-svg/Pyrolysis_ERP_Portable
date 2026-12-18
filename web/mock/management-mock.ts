@@ -158,6 +158,14 @@ export function recordMockExpense(type: string, amount: number, date: string, de
   expenses.push(e);
   return e.id;
 }
+/** A month's expense rows: a fixed set of running costs (₹ 1,84,500, so reports have something to show) plus those recorded. */
+const BASE_EXPENSES: [string, number][] = [["Electricity", 96000], ["Labor", 62000], ["Fuel", 18500], ["Maintenance", 8000]];
+const monthExpenses = (month: string) => [
+  ...BASE_EXPENSES.map(([type, amount], k) => ({ id: -1 - k, type, amount, date: `${month}-0${k + 2}`, description: "" })),
+  ...expenses.filter((e) => e.date.startsWith(month)),
+];
+/** Operating expenses: salary advances are cash out, not a cost (app/finance.py). */
+const operatingExpense = (month: string) => r2(monthExpenses(month).filter((e) => e.type !== "salary_advance").reduce((a, e) => a + e.amount, 0));
 
 /* ── Files ─────────────────────────────────────────────────────────────────── */
 
@@ -449,7 +457,7 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       const revenue = r2(inMonth.reduce((a, i) => a + i.taxable_amount, 0));
       const gross = r2(inMonth.reduce((a, i) => a + i.total_amount, 0));
       const collected = r2(inMonth.filter((i) => i.payment_status === "Paid").reduce((a, i) => a + i.total_amount, 0));
-      const expense = r2(184500 + expenses.filter((e) => e.date.startsWith(month)).reduce((a, e) => a + e.amount, 0));
+      const expense = operatingExpense(month);
       const profit = r2(revenue - expense);
       return (
         send(res, 200, {
@@ -475,18 +483,24 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       const revenue = r2(inMonth.reduce((a, i) => a + i.taxable_amount, 0));
       const gross = r2(inMonth.reduce((a, i) => a + i.total_amount, 0));
       const collected = r2(inMonth.filter((i) => i.payment_status === "Paid").reduce((a, i) => a + i.total_amount, 0));
-      const expense = r2(184500 + expenses.filter((e) => e.date.startsWith(month)).reduce((a, e) => a + e.amount, 0));
+      const expense = operatingExpense(month);
       const profit = r2(revenue - expense);
       const fin = { revenue, gstOutput: r2(gross - revenue), grossBilled: gross, collected, receivables: r2(gross - collected), totalExpenses: expense, netProfit: profit, marginPct: revenue ? r2((profit / revenue) * 100) : 0 };
-      const body = renderDocument({ kind: "excel", month, fin, estimated: expense });
+      const monthInvoices = invoices.filter((i) => i.payment_status !== "Draft" && i.invoice_date.startsWith(month));
+      const issuedIds = new Set(inMonth.map((i) => i.id));
+      const company = Object.fromEntries(mockSettings().map((r) => [r.setting_key, r.setting_value]));
+      const detail = { invoices: monthInvoices, items: items.filter((it) => issuedIds.has(it.invoice_id)), expenses: monthExpenses(month), company };
+      const body = renderDocument({ kind: "excel", month, fin, detail });
       if (body) return file(res, XLSX, `monthly-profit-${month}.xlsx`, body), true;
       return file(res, "text/csv; charset=utf-8", `monthly-profit-${month}.csv`, `Mock export for ${month}\n(the real server sends an .xlsx file)\n`), true;
     }
-    const gstRows = issued.filter((i) => i.invoice_date >= from && i.invoice_date <= to);
+    /* Like the server: drafts left out, cancelled invoices listed with their status. */
+    const gstRows = invoices.filter((i) => i.payment_status !== "Draft" && i.invoice_date >= from && i.invoice_date <= to);
     if (path === "/api/reports/gst-sales") return send(res, 200, { success: true, report: gstRows, range: { from, to } }), true;
     if (path === "/api/reports/gst-sales/export/pdf") {
       const company = Object.fromEntries(mockSettings().map((r) => [r.setting_key, r.setting_value]));
-      const body = renderDocument({ kind: "gst", rows: gstRows, company, from, to });
+      const ids = new Set(gstRows.filter((i) => i.payment_status !== "Cancelled").map((i) => i.id));
+      const body = renderDocument({ kind: "gst", rows: gstRows, company, from, to, items: items.filter((it) => ids.has(it.invoice_id)) });
       return file(res, "application/pdf", `gst-sales-${from}-to-${to}.pdf`, body ?? pdf(`GST sales ${from} to ${to}`)), true;
     }
   }

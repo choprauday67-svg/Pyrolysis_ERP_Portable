@@ -39,10 +39,10 @@ def main() -> None:
         body = generate_invoice_pdf(req["invoice"], req["items"], req.get("settings") or [])
     elif kind == "gst":
         from app.pdf.gst_report import gst_sales_pdf
-        body = gst_sales_pdf(req["rows"], req.get("company") or {}, req["from"], req["to"])
+        body = gst_sales_pdf(req["rows"], req.get("company") or {}, req["from"], req["to"], req.get("items") or [])
     elif kind == "excel":
-        from app.routers.reports import monthly_profit_workbook
-        body = monthly_profit_workbook(req["month"], req["fin"], float(req.get("estimated") or 0))
+        from app.reports_export import monthly_profit_workbook
+        body = monthly_profit_workbook(req["month"], req["fin"], req.get("detail"))
     elif kind in ("payroll-pdf", "payroll-excel"):
         from app.payroll_export import payroll_pdf, payroll_workbook
         render = payroll_pdf if kind == "payroll-pdf" else payroll_workbook
