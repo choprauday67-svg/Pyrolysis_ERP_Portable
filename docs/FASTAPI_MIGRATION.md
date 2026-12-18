@@ -162,7 +162,9 @@ and a global error handler (400 malformed JSON, 413 too large, 500 generic).
      sales report uses (Helvetica AFM metrics and kerning, line wrapper,
      WinAnsi text encoding, automatic page continuation) and of
      `reportController.exportGstSalesPdf`, quirks included (see
-     `KNOWN_ISSUES.md`). Routes: `GET /api/invoices/{id}/pdf` (Accountant),
+     `KNOWN_ISSUES.md`). *(Superseded 2026-12-18: the GST report was
+     rewritten on reportlab platypus with Roboto, and no longer reproduces
+     the Express layout; see `KNOWN_ISSUES.md`.)* Routes: `GET /api/invoices/{id}/pdf` (Accountant),
      `GET /api/bookings/{id}/invoice` (Admin, Accountant or the ordering
      buyer), `GET /api/reports/gst-sales/export/pdf` (Accountant), with the
      same status codes, messages and `Content-Disposition` filenames.

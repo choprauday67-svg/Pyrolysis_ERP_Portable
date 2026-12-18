@@ -1,1 +1,1 @@
-"""PDF generation (Phase 5, step 8): invoice.py (pdfmake port) and gst_report.py (pdfkit port)."""
+"""PDF generation (Phase 5, step 8): invoice.py (plant invoice format) and gst_report.py (GST sales register, rewritten 2026-12-18)."""

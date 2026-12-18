@@ -232,7 +232,13 @@ sideways, labelled account menu). Data cleanup plan: `docs/DATA_CLEANUP_PLAN.md`
   longer writes payment-detail keys: fixed 2026-12-07, see "Payment (bank)
   details".)*
 - GST sales PDF defects reproduced from Express (₹ glyph, date string,
-  overlapping rows).
+  overlapping rows). *(Fixed 2026-12-18: `app/pdf/gst_report.py` rewritten as
+  a register with wrapping rows, dd-mm-yyyy dates, Roboto ₹, company header
+  from settings only, rate-wise and HSN-wise summaries; cancelled invoices
+  listed but not totalled. The monthly profit .xlsx was rebuilt at the same
+  time (`app/reports_export.py`, five sheets, the hard-coded "Est. Production
+  Cost" row dropped). `GET /api/reports/gst-sales` gains `id`,
+  `place_of_supply` and `cancel_reason` fields; nothing removed.)*
 - 500s that expose database messages (expenses, inventory, sales, market
   trends); duplicate GSTIN → 500 instead of 409.
 - Order lists without paging; JS bundle over 500 kB (code splitting).

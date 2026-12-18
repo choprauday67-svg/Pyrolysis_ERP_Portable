@@ -4,11 +4,11 @@ controllers/reportController.js (Phase 5, step 7).
   GET /api/reports/daily-production?date=             Accountant (+Admin)              {success, report, date}
   GET /api/reports/daily-production/export/csv?date=  Accountant (+Admin)              text/csv attachment
   GET /api/reports/monthly-profit?month=              Accountant  {success, month, revenue, …} | 400
-  GET /api/reports/monthly-profit/export/excel?month= Accountant  .xlsx attachment | 400
+  GET /api/reports/monthly-profit/export/excel?month= Accountant  .xlsx attachment | 400 (app/reports_export.py)
   GET /api/reports/product-revenue?product_type=&month= Accountant {success, report, filter}
   GET /api/reports/expenses?from=&to=                 Accountant  {success, report, range}
   GET /api/reports/gst-sales?from=&to=                Accountant  {success, report, range}
-  GET /api/reports/gst-sales/export/pdf?from=&to=     Accountant  PDF attachment (step 8, app/pdf/gst_report.py)
+  GET /api/reports/gst-sales/export/pdf?from=&to=     Accountant  PDF attachment (app/pdf/gst_report.py)
 
 Dates: "today" and "this month" are business-local (Asia/Kolkata,
 app/dates.py); date filters are 'YYYY-MM-DD' parameters (other forms are
@@ -18,7 +18,6 @@ are read like Express 5's simple parser: a repeated key is an array.
 
 from __future__ import annotations
 
-import io
 import logging
 from typing import Any
 
@@ -26,11 +25,12 @@ from fastapi import APIRouter, Depends, Request
 from starlette.responses import Response
 
 from ..auth import CurrentUser, require_roles
-from ..dates import add_days, current_month_local, is_valid_month, parse_date_input, today_local
+from ..dates import add_days, current_month_local, is_valid_month, month_range, parse_date_input, today_local
 from ..db import connection
 from ..finance import monthly_estimated_production_cost, monthly_financial_snapshot
-from ..jsonutil import api_response, error_response, js_number, js_string, js_to_fixed, js_truthy, node_rows
+from ..jsonutil import api_response, error_response, js_number, js_string, js_truthy, node_rows
 from ..pdf.gst_report import gst_sales_pdf
+from ..reports_export import monthly_profit_workbook
 from ..sqlcompat import execute
 from ..validation import spreadsheet_text
 
@@ -151,7 +151,8 @@ def expense_report(request: Request, user: CurrentUser = Depends(accountant)):
 
 
 def sales_gst_summary(conn, from_date: Any, to_date: Any) -> list[dict]:
-    """Invoice.getSalesGstSummary() — Drafts excluded, cancelled invoices listed with their status."""
+    """Invoice.getSalesGstSummary() — Drafts excluded, cancelled invoices listed with their status.
+    (id, place_of_supply and cancel_reason were added for the register PDF; the earlier fields are unchanged.)"""
     conditions = ["payment_status <> 'Draft'"]
     params = []
     if js_truthy(from_date):
@@ -162,11 +163,28 @@ def sales_gst_summary(conn, from_date: Any, to_date: Any) -> list[dict]:
         params.append(to_date)
     where = f"WHERE {' AND '.join(conditions)}"
     return node_rows(execute(conn, f"""
-      SELECT invoice_number, invoice_date, customer_name, gst_number, taxable_amount, cgst, sgst, igst, total_amount, payment_status
+      SELECT id, invoice_number, invoice_date, customer_name, gst_number, place_of_supply, taxable_amount, cgst, sgst, igst,
+             total_amount, payment_status, cancel_reason
       FROM invoices
       {where}
       ORDER BY invoice_date DESC, invoice_number DESC
     """, params))
+
+
+def invoice_items_of(conn, invoice_ids: list) -> list[dict]:
+    """The item lines of these invoices (for the HSN and rate summaries)."""
+    ids = [i for i in invoice_ids if i is not None]
+    if not ids:
+        return []
+    marks = ", ".join("?" for _ in ids)
+    return node_rows(execute(conn, f"""SELECT invoice_id, product_description, hsn_code, unit, quantity, rate,
+        taxable_amount, cgst, sgst, igst, total_amount FROM invoice_items WHERE invoice_id IN ({marks}) ORDER BY id""",
+                             ids))
+
+
+def company_settings(conn) -> dict:
+    rows = node_rows(execute(conn, "SELECT setting_key, setting_value FROM settings"))
+    return {row.get("setting_key"): row.get("setting_value") for row in rows}
 
 
 @router.get("/gst-sales/export/pdf")
@@ -176,10 +194,9 @@ def gst_sales_pdf_export(request: Request, user: CurrentUser = Depends(accountan
         frm, to = _range(request)
         with connection() as conn:
             report = sales_gst_summary(conn, frm, to)
-        with connection() as conn:
-            settings = node_rows(execute(conn, "SELECT setting_key, setting_value FROM settings"))
-        company = {row.get("setting_key"): row.get("setting_value") for row in settings}
-        body = gst_sales_pdf(report, company, frm, to)
+            items = invoice_items_of(conn, [r.get("id") for r in report if r.get("payment_status") != "Cancelled"])
+            company = company_settings(conn)
+        body = gst_sales_pdf(report, company, frm, to, items)
         return Response(body, media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="gst_sales_{frm}_to_{to}.pdf"'})
     except Exception:  # noqa: BLE001
@@ -240,44 +257,31 @@ def daily_production_csv(request: Request, user: CurrentUser = Depends(productio
         return error_response(500, "Unable to export daily production CSV")
 
 
-def monthly_profit_workbook(month: str, fin: dict, estimated: float) -> bytes:
-    """The worksheet exceljs produced: 'Monthly Profit', columns Metric (width 30) / Value (18)."""
-    from openpyxl import Workbook
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Monthly Profit"
-    ws.column_dimensions["A"].width = 30
-    ws.column_dimensions["B"].width = 18
-    rows = [
-        ("Metric", "Value"),
-        ("Month", month),
-        ("Net Sales (excl. GST, issued invoices)", fin["revenue"]),
-        ("GST Output (CGST + SGST + IGST)", fin["gstOutput"]),
-        ("Gross Billed (incl. GST)", fin["grossBilled"]),
-        ("Collected (Paid invoices)", fin["collected"]),
-        ("Receivables (Pending + Overdue)", fin["receivables"]),
-        ("Operational Expenses", fin["totalExpenses"]),
-        ("Est. Production Cost (Dispatch)", estimated),
-        ("Net Profit (Net Sales - Expenses)", fin["netProfit"]),
-        ("Net Margin %", f"{js_to_fixed(js_number(fin['marginPct']), 2)}%"),
-    ]
-    for metric, value in rows:
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)  # exceljs writes 4550, not 4550.0
-        ws.append([metric, value])
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+def monthly_detail(conn, month: str) -> dict:
+    """The rows behind the monthly workbook: the month's invoices (drafts left out), the item lines of
+    the issued ones, every expense row and the company settings. Same month bounds as
+    finance.monthly_financial_snapshot, so the sheets add up to the summary."""
+    rng = month_range(month)
+    invoices = node_rows(execute(conn, """SELECT id, invoice_number, invoice_date, customer_name, gst_number,
+        place_of_supply, taxable_amount, cgst, sgst, igst, total_amount, payment_status, cancel_reason
+        FROM invoices WHERE payment_status <> 'Draft' AND invoice_date >= ? AND invoice_date < ?
+        ORDER BY invoice_date, invoice_number""", [rng["start"], rng["end"]]))
+    issued_ids = [i["id"] for i in invoices if i.get("payment_status") in ("Pending", "Paid", "Overdue")]
+    expenses = node_rows(execute(conn, "SELECT id, type, amount, date FROM expenses WHERE date >= ? AND date < ? "
+                                       "ORDER BY date, id", [rng["start"], rng["end"]]))
+    return {"invoices": invoices, "items": invoice_items_of(conn, issued_ids), "expenses": expenses,
+            "company": company_settings(conn)}
 
 
 @router.get("/monthly-profit/export/excel")
 def monthly_profit_excel(request: Request, user: CurrentUser = Depends(accountant)):
     try:
-        month, fin, estimated = _month_snapshot(request)
+        month, fin, _estimated = _month_snapshot(request)
         if fin is None:
             return error_response(400, "Month must be YYYY-MM")
-        body = monthly_profit_workbook(month, fin, estimated)
+        with connection() as conn:
+            detail = monthly_detail(conn, month)
+        body = monthly_profit_workbook(month, fin, detail)
         return Response(body, media_type=XLSX_TYPE,
                         headers={"Content-Disposition": f'attachment; filename="monthly_profit_{month}.xlsx"'})
     except Exception:  # noqa: BLE001
