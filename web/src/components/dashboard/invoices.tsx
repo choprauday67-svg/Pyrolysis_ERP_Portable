@@ -22,7 +22,24 @@ const ISSUED = ["Pending", "Paid", "Overdue"] as const;
 const COMPANY_STATE_CODE = "23"; // Madhya Pradesh; the server makes the final IGST decision
 const TAX_RATES = [0, 5, 12, 18, 28];
 const PRODUCTS = ["Pyrolysis Oil", "Carbon Black", "Scrap Steel Wire", "Synthesis Gas"];
+// HSN codes the plant bills under (same as backend_py/app/routers/bookings.py HSN).
+const HSN_BY_PRODUCT: [RegExp, string][] = [
+  [/carbon/i, "28030010"],
+  [/steel|wire/i, "72044900"],
+  [/oil/i, "27101990"],
+];
+const hsnFor = (desc: string) => HSN_BY_PRODUCT.find(([re]) => re.test(desc))?.[1] ?? "";
 const GSTIN = /^\d{2}[A-Z0-9]{13}$/;
+// Dispatch details printed on the invoice (all optional, ≤100 characters each).
+const DISPATCH = [
+  { key: "transport_name", label: "Transport" },
+  { key: "vehicle_number", label: "Vehicle no." },
+  { key: "station", label: "Station" },
+  { key: "eway_bill_number", label: "E-way bill no." },
+  { key: "gr_rr_number", label: "GR/RR no." },
+] as const;
+type DispatchKey = (typeof DISPATCH)[number]["key"];
+const noDispatch = (): Record<DispatchKey, string> => ({ transport_name: "", vehicle_number: "", station: "", eway_bill_number: "", gr_rr_number: "" });
 
 const TONE: Record<string, string> = {
   Draft: "bg-navy/[0.07] text-muted",
@@ -372,6 +389,13 @@ function InvoiceSheet({ id, onClose, onChanged }: { id: number | null; onClose: 
               <p className="mt-1 font-bold text-ink">{inv.customer_name}</p>
               <p className="whitespace-pre-line text-sm text-muted">{inv.address}</p>
               {inv.phone && <p className="text-sm text-muted">{inv.phone}</p>}
+              {DISPATCH.some((d) => inv[d.key]) && (
+                <p className="mt-2 text-sm text-muted">
+                  {DISPATCH.filter((d) => inv[d.key])
+                    .map((d) => `${d.label} ${inv[d.key]}`)
+                    .join(" · ")}
+                </p>
+              )}
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-faint">GSTIN</p>
@@ -434,8 +458,11 @@ interface Line {
   quantity: string;
   rate: string;
   tax_percent: number;
+  hsn_code: string;
+  /** The HSN was typed by hand: changing the product no longer replaces it. */
+  hsnEdited: boolean;
 }
-const newLine = (): Line => ({ key: Date.now() + Math.random(), product_description: "", quantity: "1", rate: "", tax_percent: 18 });
+const newLine = (): Line => ({ key: Date.now() + Math.random(), product_description: "", quantity: "1", rate: "", tax_percent: 18, hsn_code: "", hsnEdited: false });
 
 // Whole paise, rounded like backend_py/app/money.py (toPrecision(15), then half away
 // from zero), so the preview equals what the server stores; it rejects a gap over 1 paisa.
@@ -464,6 +491,7 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [date, setDate] = useState(todayIST);
+  const [dispatch, setDispatch] = useState(noDispatch);
   const [status, setStatus] = useState<InvoiceStatus>("Pending");
   const [inter, setInter] = useState(false);
   const [lines, setLines] = useState<Line[]>(() => [newLine()]);
@@ -481,6 +509,7 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
     setPhone("");
     setAddress("");
     setDate(todayIST());
+    setDispatch(noDispatch());
     setStatus("Pending");
     setInter(false);
     setLines([newLine()]);
@@ -529,6 +558,7 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
           address: address.trim(),
           phone: phone.trim(),
           invoice_date: date,
+          ...Object.fromEntries(DISPATCH.map((d) => [d.key, dispatch[d.key].trim()])),
           payment_status: status,
           supply_type: inter ? "inter" : "intra",
           items: lines.map((l, k) => ({
@@ -536,6 +566,7 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
             quantity: toNum(l.quantity),
             rate: toNum(l.rate),
             tax_percent: l.tax_percent,
+            hsn_code: l.hsn_code.trim(),
             taxable_amount: computed[k].taxable,
             cgst: computed[k].cgst,
             sgst: computed[k].sgst,
@@ -613,6 +644,17 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
           </Field>
         </section>
 
+        <section className="space-y-4">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-faint">Dispatch (optional)</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {DISPATCH.map((d) => (
+              <Field key={d.key} label={d.label}>
+                {(p) => <Input {...p} maxLength={100} value={dispatch[d.key]} onChange={(e) => setDispatch((x) => ({ ...x, [d.key]: e.target.value }))} />}
+              </Field>
+            ))}
+          </div>
+        </section>
+
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm font-bold uppercase tracking-wider text-faint">Items</h3>
@@ -646,10 +688,21 @@ function NewInvoiceSheet({ open, onClose, onCreated }: { open: boolean; onClose:
                 layout
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-white/60 p-3 sm:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,0.8fr)_auto]"
+                className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-white/60 p-3 sm:grid-cols-4"
               >
-                <Field label={`Item ${k + 1}`} className="col-span-2 sm:col-span-1">
-                  {(p) => <Input {...p} list="invoice-products" value={l.product_description} onChange={(e) => update(l.key, { product_description: e.target.value })} placeholder="Product or service" />}
+                <Field label={`Item ${k + 1}`} className="col-span-2 sm:col-span-3">
+                  {(p) => (
+                    <Input
+                      {...p}
+                      list="invoice-products"
+                      value={l.product_description}
+                      onChange={(e) => update(l.key, { product_description: e.target.value, ...(l.hsnEdited ? {} : { hsn_code: hsnFor(e.target.value) }) })}
+                      placeholder="Product or service"
+                    />
+                  )}
+                </Field>
+                <Field label="HSN">
+                  {(p) => <Input {...p} inputMode="numeric" maxLength={8} className="font-mono" value={l.hsn_code} onChange={(e) => update(l.key, { hsn_code: e.target.value.replace(/\D/g, ""), hsnEdited: true })} />}
                 </Field>
                 <Field label="Qty">{(p) => <Input {...p} type="number" min="0" step="0.001" inputMode="decimal" className="text-right" value={l.quantity} onChange={(e) => update(l.key, { quantity: e.target.value })} />}</Field>
                 <Field label="Rate (₹)">{(p) => <Input {...p} type="number" min="0" step="0.01" inputMode="decimal" className="text-right" value={l.rate} onChange={(e) => update(l.key, { rate: e.target.value })} />}</Field>

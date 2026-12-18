@@ -103,12 +103,20 @@ def _read(fn, *args):
 
 
 ZOHO_COLUMNS = ("zoho_invoice_id", "zoho_contact_id", "zoho_status")
+# Dispatch details printed on the invoice (migration 008): optional text, written
+# only when given (or when the row already has the columns), so this code also runs
+# on a database without the migration as long as nobody fills them in.
+TRANSPORT_FIELDS = (("transport_name", "Transport"), ("vehicle_number", "Vehicle number"), ("station", "Station"),
+                    ("eway_bill_number", "E-way bill number"), ("gr_rr_number", "GR/RR number"))
+TRANSPORT_COLUMNS = tuple(k for k, _ in TRANSPORT_FIELDS)
+TRANSPORT_MAX = 100
 
 
 def create_invoice_row(conn, data: dict) -> Any:
     """Invoice.create(): returns the new id. booking_id/order_ref default to NULL.
-    The zoho_* columns (migration 005) are written only when Zoho issued it."""
-    zoho_cols = [k for k in ZOHO_COLUMNS if data.get(k)]
+    The zoho_* columns (migration 005) are written only when Zoho issued it, the
+    transport columns (migration 008) only when filled in."""
+    zoho_cols = [k for k in ZOHO_COLUMNS + TRANSPORT_COLUMNS if data.get(k)]
     extra_cols = "".join(f", {k}" for k in zoho_cols)
     extra_marks = ", ?" * len(zoho_cols)
     return execute(conn, f"""INSERT INTO invoices
@@ -148,7 +156,7 @@ def get_invoice(conn, invoice_id: Any):
 
 def _update_invoice_row(conn, invoice_id: Any, data: dict) -> None:
     fields, values = [], []
-    for key in UPDATE_KEYS:
+    for key in UPDATE_KEYS + list(TRANSPORT_COLUMNS):
         if key in data and data[key] is not UNDEFINED:
             fields.append(f"{key} = ?")
             values.append(data[key])
@@ -330,6 +338,21 @@ def _optional_phone(body: dict) -> str | None:
     return text or None
 
 
+def _transport(body: dict) -> tuple[dict, list[str]]:
+    """The dispatch fields the request sends ({column: text or None}); absent ones are left out."""
+    values, errors = {}, []
+    for key, label in TRANSPORT_FIELDS:
+        raw = body.get(key, UNDEFINED)
+        if raw is UNDEFINED:
+            continue
+        value, error = clean_text(raw, field=label, max=TRANSPORT_MAX)
+        if error:
+            errors.append(error)
+        else:
+            values[key] = value
+    return values, errors
+
+
 def _validate_payload(body: dict) -> list[str]:
     """validateInvoicePayload; like Express it defaults body.payment_status to 'Pending'."""
     errors: list[str] = []
@@ -354,6 +377,7 @@ def _validate_payload(body: dict) -> list[str]:
     supply_type = body.get("supply_type", UNDEFINED)
     if supply_type is not UNDEFINED and not (isinstance(supply_type, str) and supply_type in ("intra", "inter")):
         errors.append("Supply type must be 'intra' or 'inter'")
+    errors += _transport(body)[1]
     return errors + _validate_items(body.get("items", UNDEFINED))
 
 
@@ -428,6 +452,9 @@ def _same_text(a: Any, b: Any) -> bool:
 def _changes_content(invoice, items, body: dict, prepared: dict) -> bool:
     for key in ("customer_name", "gst_number", "address", "phone"):
         if not _same_text(invoice[key], body.get(key, UNDEFINED)):
+            return True
+    for key, value in _transport(body)[0].items():
+        if not _same_text(invoice.get(key), value):
             return True
     if _date_only(invoice["invoice_date"]) != _date_only(body.get("invoice_date", UNDEFINED)):
         return True
@@ -574,6 +601,7 @@ def create_invoice(request: Request, user: CurrentUser = Depends(accountant)):
             **totals,
             "payment_status": body["payment_status"],
             "place_of_supply": supply["place_of_supply"],
+            **_transport(body)[0],
         }
         # Zoho Invoice issues it (and numbers it) before anything is stored.
         issued_in_zoho = {}
@@ -648,6 +676,7 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
             **totals,
             "payment_status": body["payment_status"],
             "place_of_supply": supply["place_of_supply"],
+            **{k: v for k, v in _transport(body)[0].items() if v or k in invoice},
         }
         issued_in_zoho = {}
         if body["payment_status"] != "Draft" and zoho.enabled():

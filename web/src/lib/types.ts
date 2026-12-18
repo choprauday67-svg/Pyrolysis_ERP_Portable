@@ -199,6 +199,12 @@ export interface Invoice {
   zoho_invoice_id?: string | null;
   zoho_status?: "sent" | "paid" | "void" | "payment_pending" | "void_pending" | string | null;
   place_of_supply?: string | null;
+  /** Dispatch details printed on the invoice (migration 008); absent before it. */
+  transport_name?: string | null;
+  vehicle_number?: string | null;
+  station?: string | null;
+  eway_bill_number?: string | null;
+  gr_rr_number?: string | null;
   cancel_reason?: string | null;
   booking_id?: number | null;
   created_at?: string;

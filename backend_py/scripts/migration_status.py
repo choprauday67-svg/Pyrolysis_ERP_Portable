@@ -1,4 +1,4 @@
-"""Read-only report of which migrations (backend/migrations/001–007) a database has.
+"""Read-only report of which migrations (backend/migrations/001–008) a database has.
 
     python scripts/migration_status.py --label staging    --url-env STAGING_DATABASE_URL
     python scripts/migration_status.py --label production --url-env PRODUCTION_DATABASE_URL
@@ -52,6 +52,8 @@ CHECKS: list[tuple[str, str, str, tuple]] = [
     *[("007", f"bookings.{c}", "column", ("bookings", c)) for c in
       ("refund_reference", "refund_date", "refund_note", "refunded_at", "refunded_by")],
     ("007", "zoho_void_failures", "table", ("zoho_void_failures",)),
+    *[("008", f"invoices.{c}", "column", ("invoices", c)) for c in
+      ("transport_name", "vehicle_number", "station", "eway_bill_number", "gr_rr_number")],
 ]
 
 SQL = {
@@ -104,7 +106,7 @@ def describe(url: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Read-only migration status (001–007) of one PostgreSQL database.")
+    ap = argparse.ArgumentParser(description="Read-only migration status (001–008) of one PostgreSQL database.")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--url-env", metavar="NAME", help="environment variable holding the database URL (preferred)")
     src.add_argument("--url", help="database URL (ends up in shell history; prefer --url-env)")
@@ -194,7 +196,7 @@ def report(cur, label: str) -> int:
         else:
             print("  invoice_sequences: in step with issued invoice numbers")
 
-    print(f"[{label}] {'all migrations 001-007 present' if all_ok else 'NOT READY: see above'}")
+    print(f"[{label}] {'all migrations 001-008 present' if all_ok else 'NOT READY: see above'}")
     return 0 if all_ok else 1
 
 

@@ -65,7 +65,9 @@ buyer = require_roles("Buyer")
 accountant = require_roles("Accountant")
 
 GST_RATE_PERCENT = 18
-HSN = {"Oil": "3811", "Pyrolysis Oil": "3811", "Carbon Black": "2803", "Steel": "7204", "Steel Wire": "7204"}
+# HSN codes the plant bills under (owner, 2026-12-18); the invoice form uses the same (web invoices.tsx).
+HSN = {"Oil": "27101990", "Pyrolysis Oil": "27101990", "Carbon Black": "28030010", "Steel": "72044900",
+       "Steel Wire": "72044900"}
 UNITS = {"Oil": "Litre", "Pyrolysis Oil": "Litre", "Carbon Black": "kg", "Steel": "kg", "Steel Wire": "kg"}
 BEFORE_SHIPPING = ["Pending Payment", "Pending Approval", "Accepted", "Processing"]
 FINISHED = ["Completed", "Rejected", "Cancelled"]
@@ -658,7 +660,7 @@ def accept_booking(booking_id: str, user: CurrentUser = Depends(require_admin)):
             "rate": _safe_number(booking["unit_price"]),
             "taxable_amount": tax["taxable"], "cgst": tax["cgst"], "sgst": tax["sgst"], "igst": tax["igst"],
             "total_amount": tax["total"],
-            "hsn_code": HSN.get(product, "3811") if isinstance(product, str) else "3811",
+            "hsn_code": HSN.get(product) if isinstance(product, str) else None,  # blank, never a guess
             "unit": UNITS.get(product, "units") if isinstance(product, str) else "units",
         }
         # Zoho Invoice issues and numbers it first (Phase 6, only when connected).
