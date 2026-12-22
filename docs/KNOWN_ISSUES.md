@@ -7,6 +7,22 @@ where they have been overtaken. Code at `12b1084` (`phase-1-security`, not
 pushed). Production still runs the September 2026 deployment (Express,
 pre-Phase 1).
 
+### Report exports (2026-12-22)
+
+- **No migration is needed.** 008's five columns are present on Production and on `staging-phase0` (catalog check).
+- **Legacy HSN:** a read-only count on Production found 3 item lines, on Paid invoices dated from 2026-12-17,
+  carrying `3811` for oil (the plant's code is `27101990`). They are issued, so nothing rewrites them: the GST
+  register groups them under `27101990`, shows "3811 (review)" and lists the invoices under Review flags.
+  Whether to amend them is the CA's decision. The invoice PDF still prints the stored code.
+- **Tyre feedstock and freight** had no expense category, so profit left them out. The expense form now offers
+  both (`expenses.type` is free text). Until each direct cost is recorded, or confirmed nil in the workbook,
+  the net margin reads "Incomplete". "Nil" typed in a downloaded workbook stays in that file.
+- Freight booked earlier as "Fuel and logistics" counts under Power and fuel; it can't be told apart.
+- Review rules are our choice, not law: a sale without GSTIN is "high value" from ₹ 50,000 taxable
+  (`HIGH_VALUE`), and test-looking names are guessed from a word list and vowel-less lowercase names.
+- Payment status and ageing are as at the time of export, also for closed months (no status history is kept).
+- The Products and Customers sheets are gone: products are on P&L Breakdown, unpaid invoices on Invoices.
+
 ### Production database (2026-12-08)
 
 Done on `production` (`br-solitary-dust-aecmal5c`): backup branch

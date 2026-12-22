@@ -92,6 +92,18 @@ const advances: Advance[] = [
   { id: 2, worker_id: 2, expense_id: 9002, amount: 9000, advance_date: `${prevMonth(lastMonth)}-05`, note: "School fees", schedule_type: "split", installment_amount: null, installment_count: 3, start_month: lastMonth, remaining: 6000, status: "open", void_reason: null },
 ];
 const actions: Action[] = [{ id: 1, advance_id: 2, worker_id: 2, period: lastMonth, action: "deducted", scheduled_amount: 3000, amount: 3000 }];
+/** For the monthly workbook and the Action needed strip (routers/reports.py `_advances`). */
+export const mockAdvances = (month: string) =>
+  advances
+    .filter((a) => a.status !== "void" && a.advance_date.slice(0, 7) <= month)
+    .map((a) => {
+      const taken = (test: (p: string) => boolean) => rupees(actions.filter((x) => x.advance_id === a.id && x.action === "deducted" && test(x.period)).reduce((s, x) => s + paise(x.amount), 0));
+      return { worker_name: workers.find((w) => w.id === a.worker_id)?.name, advance_date: a.advance_date, amount: a.amount, recovered_before: taken((p) => p < month), recovered_month: taken((p) => p === month) };
+    });
+export const mockUnrecovered = () => {
+  const open = advances.filter((a) => a.status === "open");
+  return { count: open.length, amount: rupees(open.reduce((s, a) => s + paise(a.remaining), 0)) };
+};
 const records: Rec[] = [
   { id: 1, worker_id: 1, period: lastMonth, gross_salary: 18000, advance_deduction: 0, net_pay: 18000, expense_id: null, status: "approved", approved_at: `${lastMonth}-28T10:00:00.000Z` },
   { id: 2, worker_id: 2, period: lastMonth, gross_salary: 12500, advance_deduction: 3000, net_pay: 9500, expense_id: null, status: "approved", approved_at: `${lastMonth}-28T10:00:00.000Z` },

@@ -8,13 +8,14 @@
  *  - Batch log, tyre intake and sale dispatch: Admin only (plant controls);
  *    shown under Production, not here.
  */
-import { Factory, FileSpreadsheet, FileText, HandCoins, Loader2, Package, Receipt, Truck } from "lucide-react";
+import { CircleCheck, Factory, FileSpreadsheet, FileText, HandCoins, Loader2, Package, Receipt, TriangleAlert, Truck } from "lucide-react";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dateShort, inr, qty, toNum } from "@/lib/format";
-import type { Batch, GstRow, MonthlyProfit, ScheduleType, Worker } from "@/lib/types";
+import type { ActionNeeded, Batch, GstRow, MonthlyProfit, ScheduleType, Worker } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { InvoiceBadge } from "./invoices";
 import { DownloadButton, errText, Field, Input, Select, Spinner, Table, td, Textarea, todayIST, useToast } from "./kit";
@@ -43,6 +44,83 @@ function ReportCard({ i, icon, title, sub, controls, actions, children }: { i: n
   );
 }
 
+interface ActionItem {
+  key: string;
+  to: string;
+  ok?: boolean;
+  value: string;
+  label: string;
+  detail: string;
+}
+
+const listed = (xs: string[], max = 2) => xs.slice(0, max).join(", ") + (xs.length > max ? ` and ${xs.length - max} more` : "");
+
+function actionItems(d: ActionNeeded): ActionItem[] {
+  const { count, completed } = d.batches_today;
+  const items: ActionItem[] = [
+    { key: "batches", to: "/dashboard/production", ok: count > 0, value: String(count), label: count === 1 ? "Batch logged today" : "Batches logged today", detail: count ? `${completed} completed` : "Nothing recorded yet" },
+  ];
+  const high = d.review_flags.find((f) => f.key === "high_value_unregistered");
+  if (high) items.push({ key: high.key, to: "/dashboard/invoices", value: String(high.count), label: `Without GSTIN, ${inr(d.high_value_threshold).replace(/\.00$/, "")} or more`, detail: listed(high.invoices) });
+  const others = d.review_flags.filter((f) => f !== high);
+  if (others.length) {
+    const invoices = [...new Set(others.flatMap((f) => f.invoices))];
+    items.push({ key: "gst", to: "/dashboard/invoices", value: String(invoices.length), label: invoices.length === 1 ? "Invoice to check for GST" : "Invoices to check for GST", detail: "Listed in the GST PDF" });
+  }
+  if (d.unrecovered_advances.count) items.push({ key: "advances", to: "/dashboard/payroll", value: inr(d.unrecovered_advances.amount), label: "Salary advances to recover", detail: `${d.unrecovered_advances.count} open` });
+  if (d.missing_costs.length) items.push({ key: "costs", to: "#record-expense", value: String(d.missing_costs.length), label: d.missing_costs.length === 1 ? "Direct cost not entered" : "Direct costs not entered", detail: listed(d.missing_costs) });
+  return items;
+}
+
+/** What needs a look today, above the export cards. */
+function ActionStrip() {
+  const { data, error, loading, reload } = useApi<ActionNeeded>("/api/reports/action-needed");
+  return (
+    <Card className="mb-4">
+      <h2 className="text-[15px] font-bold tracking-tight text-ink">Action needed</h2>
+      {error ? (
+        <ErrorState message={error} onRetry={reload} />
+      ) : loading || !data ? (
+        <Skeleton className="mt-3 h-20" />
+      ) : (
+        <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+          {actionItems(data).map((x) => {
+            const body = (
+              <>
+                {x.ok ? <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-brand-ink" /> : <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-ink" />}
+                <span className="min-w-0">
+                  <span className="block text-base leading-tight font-extrabold tabular-nums text-ink">{x.value}</span>
+                  <span className="block text-sm leading-snug text-ink">{x.label}</span>
+                  <span className="block text-xs text-muted">{x.detail}</span>
+                </span>
+              </>
+            );
+            const look = cn("focus-ring flex h-full items-start gap-2 rounded-2xl p-3", x.ok ? "bg-up-soft" : "bg-warn-soft");
+            return (
+              <li key={x.key}>
+                {x.to.startsWith("#") ? (
+                  <a href={x.to} className={look}>{body}</a>
+                ) : (
+                  <Link to={x.to} className={look}>{body}</Link>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** Same rule as the server's file names: MTD while a month is still running or only its first days are chosen. */
+const monthFile = (month: string) => `monthly_profit_${month === thisMonth() ? "MTD_" : ""}${month}.xlsx`;
+function gstFile(from: string, to: string) {
+  const [y, m] = from.split("-").map(Number);
+  const last = `${from.slice(0, 7)}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
+  const mtd = from.endsWith("-01") && to.slice(0, 7) === from.slice(0, 7) && (to < last || todayIST() <= last);
+  return `gst_sales_${mtd ? "MTD_" : ""}${from}_to_${to}.pdf`;
+}
+
 export function ReportsView() {
   const [day, setDay] = useState(todayIST);
   const [month, setMonth] = useState(thisMonth);
@@ -56,6 +134,7 @@ export function ReportsView() {
   return (
     <>
       <PageHeader title="Reports" sub="Production, profit and GST sales — preview here, export for your records." />
+      <ActionStrip />
       <div className="grid gap-4 xl:grid-cols-2">
         <ReportCard
           i={0}
@@ -111,7 +190,7 @@ export function ReportsView() {
             </Field>
           }
           actions={
-            <DownloadButton url={`/api/reports/monthly-profit/export/excel?month=${month}`} name={`monthly-profit-${month}.xlsx`} size="md">
+            <DownloadButton url={`/api/reports/monthly-profit/export/excel?month=${month}`} name={monthFile(month)} size="md">
               <FileSpreadsheet aria-hidden />
               Excel
             </DownloadButton>
@@ -129,7 +208,7 @@ export function ReportsView() {
                 ["Collected", inr(monthly.data.collected)],
                 ["Receivables", inr(monthly.data.receivables)],
                 ["Expenses", inr(monthly.data.expense)],
-                ["Net margin", `${toNum(monthly.data.profit_percentage).toFixed(2)}%`],
+                ["Net margin", monthly.data.missing_costs.length ? "Incomplete" : `${toNum(monthly.data.profit_percentage).toFixed(2)}%`],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-2xl bg-navy/[0.04] p-3">
                   <dt className="text-xs text-faint">{k}</dt>
@@ -137,8 +216,9 @@ export function ReportsView() {
                 </div>
               ))}
               <div className={cn("col-span-2 rounded-2xl p-3 sm:col-span-3", monthly.data.profit >= 0 ? "bg-up-soft" : "bg-down-soft")}>
-                <dt className="text-xs text-muted">Net profit</dt>
+                <dt className="text-xs text-muted">Net profit{monthly.data.missing_costs.length > 0 && " on recorded costs"}{monthly.data.is_mtd && " (month to date)"}</dt>
                 <dd className={cn("mt-0.5 text-xl font-extrabold tabular-nums whitespace-nowrap", monthly.data.profit >= 0 ? "text-brand-ink" : "text-down")}>{inr(monthly.data.profit)}</dd>
+                {monthly.data.missing_costs.length > 0 && <dd className="mt-1 text-xs text-muted">Not entered: {monthly.data.missing_costs.join(", ")}</dd>}
               </div>
             </dl>
           )}
@@ -161,7 +241,7 @@ export function ReportsView() {
               </>
             }
             actions={
-              <DownloadButton url={`/api/reports/gst-sales/export/pdf?from=${from}&to=${to}`} name={`gst-sales-${from}-to-${to}.pdf`} size="md">
+              <DownloadButton url={`/api/reports/gst-sales/export/pdf?from=${from}&to=${to}`} name={gstFile(from, to)} size="md">
                 <FileText aria-hidden />
                 PDF
               </DownloadButton>
@@ -171,7 +251,9 @@ export function ReportsView() {
           </ReportCard>
         </div>
 
-        <ExpenseEntry />
+        <div id="record-expense" className="scroll-mt-24 xl:col-span-2">
+          <ExpenseEntry />
+        </div>
       </div>
     </>
   );
@@ -251,6 +333,8 @@ function EntryCard({ i, icon, title, sub, onSubmit, busy, submitLabel, children,
 }
 
 const EXPENSE_TYPES = [
+  ["Tyre Feedstock", "Tyre feedstock (purchase)"],
+  ["Freight", "Freight"],
   ["Electricity", "Electricity"],
   ["Maintenance", "Plant maintenance"],
   ["Labor", "Labour and wages (other than approved payroll)"],

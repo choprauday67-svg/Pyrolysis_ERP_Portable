@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
+import { mockAdvances, mockUnrecovered } from "./payroll-mock.ts";
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -127,6 +128,10 @@ function seedInvoice(k: number, c: (typeof customers)[number], status: string, d
 ].forEach(([c, st, d, p, q, rate, b], k) =>
   seedInvoice(k, customers[c as number], st as string, daysAgo(d as number), p as string, q as number, rate as number, b as number | null, st === "Cancelled" ? "Customer cancelled the order before dispatch." : null),
 );
+// A cross-state sale without a GSTIN, billed before 2026-12-18 under the old oil HSN: gives the review checks something to find.
+seedInvoice(7, { ...customers[0], name: "Tiger Rocks", gst_number: "URP (Unregistered / Plant Booking)" }, "Paid", daysAgo(5), "Oil (Recovered Secondary Commodity)", 1600, 40, null, null);
+invoices[invoices.length - 1].place_of_supply = "Rajasthan (08)";
+items[items.length - 1].hsn_code = "3811";
 invoices.sort((a, b) => b.invoice_date.localeCompare(a.invoice_date) || b.id - a.id);
 // Zoho Invoice link: the two most recent paid invoices, one with a payment that didn't reach Zoho.
 invoices.filter((x) => x.payment_status === "Paid").slice(0, 2).forEach((x, i) => {
@@ -166,6 +171,10 @@ const monthExpenses = (month: string) => [
 ];
 /** Operating expenses: salary advances are cash out, not a cost (app/finance.py). */
 const operatingExpense = (month: string) => r2(monthExpenses(month).filter((e) => e.type !== "salary_advance").reduce((a, e) => a + e.amount, 0));
+
+/** Same rule as app/reports_export.py missing_direct_costs. */
+const DIRECT: [string, string[]][] = [["Tyre feedstock", ["Tyre Feedstock"]], ["Power and fuel", ["Electricity", "Fuel"]], ["Freight", ["Freight"]], ["Plant maintenance", ["Maintenance"]]];
+const missingCosts = (month: string) => DIRECT.filter(([, types]) => !monthExpenses(month).some((e) => types.includes(e.type))).map(([line]) => line);
 
 /* ── Files ─────────────────────────────────────────────────────────────────── */
 
@@ -255,6 +264,21 @@ function file(res: ServerResponse, type: string, name: string, body: Buffer | st
 /* ── Handler ───────────────────────────────────────────────────────────────── */
 
 const ACC = ["Accountant"];
+
+/** The rest of the server's monthly_detail: previous month, other unpaid invoices, advances, drafts. */
+function monthlyExtras(month: string) {
+  const [y, m] = month.split("-").map(Number);
+  const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const before = invoices.filter((i) => i.payment_status !== "Draft" && i.invoice_date.startsWith(prev));
+  const ids = new Set(before.map((i) => i.id));
+  const drafts = invoices.filter((i) => i.payment_status === "Draft" && i.invoice_date.startsWith(month));
+  return {
+    previous: { invoices: before, items: items.filter((it) => ids.has(it.invoice_id)), expenses: monthExpenses(prev) },
+    open_invoices: invoices.filter((i) => ["Pending", "Overdue"].includes(i.payment_status) && ![month, prev].includes(i.invoice_date.slice(0, 7))),
+    advances: mockAdvances(month),
+    drafts: { count: drafts.length, total: r2(drafts.reduce((a, i) => a + i.total_amount, 0)) },
+  };
+}
 
 export async function handleManagement(req: IncomingMessage, res: ServerResponse, path: string, url: URL, user: MockUser, readBody: ReadBody, send: Send): Promise<boolean> {
   const m = req.method ?? "GET";
@@ -451,6 +475,15 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       const csv = ["batch_number,date,input_tyres,oil_output,carbon_output,steel_output,gas_output,status", ...rows.map((b) => [b.batch_number, b.date, b.input_tyres, b.oil_output ?? "", b.carbon_output ?? "", b.steel_output ?? "", b.gas_output ?? "", b.status].join(","))].join("\n");
       return file(res, "text/csv; charset=utf-8", `daily-production-${date}.csv`, csv), true;
     }
+    if (path === "/api/reports/action-needed") {
+      const rows = issued.filter((i) => i.invoice_date.startsWith(today().slice(0, 7)));
+      const ids = new Set(rows.map((i) => i.id));
+      const company = Object.fromEntries(mockSettings().map((r) => [r.setting_key, r.setting_value]));
+      const body = renderDocument({ kind: "flags", rows, items: items.filter((it) => ids.has(it.invoice_id)), company, expenses: monthExpenses(today().slice(0, 7)) });
+      const checks = body ? JSON.parse(body.toString()) : { high_value_threshold: 50000, missing_costs: [], review_flags: [] };
+      const done = batches.filter((b) => b.date === today());
+      return send(res, 200, { success: true, date: today(), month: today().slice(0, 7), batches_today: { count: done.length, completed: done.filter((b) => b.status === "Completed").length }, unrecovered_advances: mockUnrecovered(), ...checks }), true;
+    }
     if (path === "/api/reports/monthly-profit") {
       if (!/^\d{4}-\d{2}$/.test(month)) return bad("Month must be YYYY-MM");
       const inMonth = issued.filter((i) => i.invoice_date.startsWith(month));
@@ -471,6 +504,8 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
           expense,
           estimated_cost: expense,
           profit,
+          missing_costs: missingCosts(month),
+          is_mtd: month === today().slice(0, 7),
           profit_percentage: revenue ? ((profit / revenue) * 100).toFixed(2) : "0.00",
           revenue_basis: "Net sales of issued invoices, excluding GST",
         }),
@@ -489,9 +524,9 @@ export async function handleManagement(req: IncomingMessage, res: ServerResponse
       const monthInvoices = invoices.filter((i) => i.payment_status !== "Draft" && i.invoice_date.startsWith(month));
       const issuedIds = new Set(inMonth.map((i) => i.id));
       const company = Object.fromEntries(mockSettings().map((r) => [r.setting_key, r.setting_value]));
-      const detail = { invoices: monthInvoices, items: items.filter((it) => issuedIds.has(it.invoice_id)), expenses: monthExpenses(month), company };
+      const detail = { invoices: monthInvoices, items: items.filter((it) => issuedIds.has(it.invoice_id)), expenses: monthExpenses(month), company, ...monthlyExtras(month) };
       const body = renderDocument({ kind: "excel", month, fin, detail });
-      if (body) return file(res, XLSX, `monthly-profit-${month}.xlsx`, body), true;
+      if (body) return file(res, XLSX, `monthly_profit_${month === today().slice(0, 7) ? "MTD_" : ""}${month}.xlsx`, body), true;
       return file(res, "text/csv; charset=utf-8", `monthly-profit-${month}.csv`, `Mock export for ${month}\n(the real server sends an .xlsx file)\n`), true;
     }
     /* Like the server: drafts left out, cancelled invoices listed with their status. */
