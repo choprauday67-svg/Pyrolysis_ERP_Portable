@@ -17,6 +17,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ["DATABASE_URL"] = "postgresql://blocked:blocked@blocked.invalid:1/blocked"
 os.environ["JWT_SECRET"] = "t" * 48 + "-invoice-pdf-tests-only"
@@ -82,6 +83,7 @@ db._engine = _fake_engine()
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+import app.routers.invoices as invoices_router  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.pdf.invoice import amount_in_words, generate_invoice_pdf, party_pan, party_pincode  # noqa: E402
 from app.security import generate_token  # noqa: E402
@@ -177,6 +179,73 @@ class DispatchFields(Base):
         self.assertEqual(row, {"station": None, "vehicle_number": "MP06HC2431"})
         t = pdf_text(CLIENT.get(f"/api/invoices/{inv['id']}/pdf", headers=auth("Accountant")).content)
         self.assertIn("DRAFT", t)
+
+
+class IssuedInvoiceIntegrity(Base):
+    """Cleanup audit, 2026-12-22: issued invoices stay as issued, also when two people act at once."""
+
+    def create(self, **extra) -> dict:
+        r = CLIENT.post("/api/invoices", headers=auth("Accountant"), json=invoice_body(**extra))
+        self.assertEqual(r.status_code, 201, r.text)
+        return r.json()["invoice"]
+
+    def put(self, inv: dict, body: dict):
+        return CLIENT.put(f"/api/invoices/{inv['id']}", headers=auth("Accountant"), json=body)
+
+    def meanwhile(self, sql: str, inv: dict):
+        """Runs `sql` as another user would, after the request has read the invoice."""
+        prepare = invoices_router._prepare
+
+        def run(body):
+            run_sql(sql, {"i": inv["id"]})
+            return prepare(body)
+
+        return mock.patch.object(invoices_router, "_prepare", run)
+
+    def test_hsn_and_unit_are_locked(self):
+        inv = self.create()
+        before = run_sql("SELECT * FROM invoice_items")
+        for key, value in (("hsn_code", "27101990"), ("unit", "MT")):
+            body = invoice_body()
+            body["items"][0][key] = value
+            r = self.put(inv, body)
+            self.assertEqual(r.status_code, 409, (key, r.text))
+        body = invoice_body(payment_status="Paid")
+        del body["items"][0]["hsn_code"], body["items"][0]["unit"]      # not sent: not a change
+        self.assertEqual(self.put(inv, body).status_code, 200)
+        self.assertEqual(run_sql("SELECT * FROM invoice_items"), before)
+
+    def test_status_change_does_not_undo_a_cancellation(self):
+        inv = self.create()
+        with self.meanwhile("UPDATE invoices SET payment_status = 'Cancelled' WHERE id = :i", inv):
+            r = self.put(inv, invoice_body(payment_status="Paid"))
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(run_sql("SELECT payment_status FROM invoices")[0]["payment_status"], "Cancelled")
+
+    def test_draft_issued_once(self):
+        inv = self.create(payment_status="Draft")
+        with self.meanwhile("UPDATE invoices SET payment_status = 'Paid', invoice_number = 'INV-OTHER' WHERE id = :i", inv):
+            r = self.put(inv, invoice_body(payment_status="Pending"))
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(run_sql("SELECT invoice_number, payment_status FROM invoices"),
+                         [{"invoice_number": "INV-OTHER", "payment_status": "Paid"}])
+        self.assertEqual(run_sql("SELECT * FROM invoice_sequences"), [])        # no number used up
+
+    def test_draft_is_claimed_before_anything_is_written(self):
+        """PostgreSQL makes a second request wait on this conditional UPDATE; a plain SELECT would let both through."""
+        inv = self.create(payment_status="Draft")
+        seen, execute = [], invoices_router.execute
+
+        def record(conn, sql, params=()):
+            seen.append(" ".join(sql.split()))
+            return execute(conn, sql, params)
+
+        with mock.patch.object(invoices_router, "execute", record):
+            r = self.put(inv, invoice_body(payment_status="Pending"))
+        self.assertEqual(r.status_code, 200, r.text)
+        writes = [s for s in seen if not s.startswith("SELECT")]
+        self.assertTrue(writes[0].startswith("UPDATE invoices SET payment_status")
+                        and writes[0].endswith("AND payment_status = 'Draft'"), writes[0])
 
 
 class BeforeMigration008(Base):

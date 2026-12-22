@@ -1,6 +1,6 @@
 /**
  * Company content for the public site, taken from the About Us section of the
- * old frontend (frontend/biz-dashboard.js). Change wording here, not in the pages.
+ * first frontend. Change wording here, not in the pages.
  */
 export const COMPANY = {
   name: "Harit Mangal Industries",

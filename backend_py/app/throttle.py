@@ -114,11 +114,6 @@ def login_failed(attempt_id: int | None) -> None:
     _maybe_prune()
 
 
-def record_login_failure(request: Request, email: str) -> None:
-    _record("login_failure", hash_key(email), client_ip(request))
-    _maybe_prune()
-
-
 def clear_login_failures(email: str) -> None:
     with transaction() as conn:
         execute(conn, "DELETE FROM auth_attempts WHERE kind = ? AND email_hash = ?", ["login_failure", hash_key(email)])

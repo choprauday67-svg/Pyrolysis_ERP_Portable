@@ -1,5 +1,5 @@
 /**
- * Users (Admin only) — replaces frontend/users.html.
+ * Users (Admin only).
  * Roles that can be assigned: Admin, Accountant, Buyer. Accounts that still
  * carry the retired "Production Employee" role are shown so the Admin can
  * move them to another role or deactivate them; they can't sign in.

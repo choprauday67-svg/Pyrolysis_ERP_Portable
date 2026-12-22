@@ -4,5 +4,4 @@
 backend_py/.venv
 web/node_modules
 *.db
-frontend/
 docs/

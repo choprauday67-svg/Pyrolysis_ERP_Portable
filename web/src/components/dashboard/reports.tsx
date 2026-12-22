@@ -1,5 +1,5 @@
 /**
- * Reports (Admin, Accountant) and plant log (Admin) — replaces frontend/reports.html.
+ * Reports (Admin, Accountant) and plant log (Admin).
  *  - Daily production (preview + CSV), monthly profit (preview + Excel),
  *    GST sales (preview + PDF), expense entry: Admin and Accountant.
  *  - Employee (salary) advance mode of the expense form: Admin only. The
@@ -264,7 +264,10 @@ function GstTable({ state }: { state: ReturnType<typeof useApi<{ report: GstRow[
   if (state.loading || !state.data) return <Skeleton className="h-40" />;
   const rows = state.data.report;
   if (!rows.length) return <Empty>No GST invoices in this date range.</Empty>;
-  const sum = (k: keyof GstRow) => rows.reduce((a, r) => a + toNum(r[k]), 0);
+  // Cancelled invoices are listed but never counted, as in the PDF.
+  const counted = rows.filter((r) => r.payment_status !== "Cancelled");
+  const cancelled = rows.length - counted.length;
+  const sum = (k: keyof GstRow) => counted.reduce((a, r) => a + toNum(r[k]), 0);
   return (
     <Table head={["Invoice", "Date", "Customer", "Taxable", "CGST", "SGST", "IGST", "Total", "Status"]} minWidth="56rem">
       <tbody>
@@ -286,7 +289,7 @@ function GstTable({ state }: { state: ReturnType<typeof useApi<{ report: GstRow[
       <tfoot>
         <tr className="border-t-2 border-line-2 font-bold text-ink">
           <td className={td} colSpan={3}>
-            Total ({rows.length} invoice{rows.length === 1 ? "" : "s"})
+            Total ({counted.length} invoice{counted.length === 1 ? "" : "s"}{cancelled > 0 && `, ${cancelled} cancelled not counted`})
           </td>
           {(["taxable_amount", "cgst", "sgst", "igst", "total_amount"] as const).map((k) => (
             <td key={k} className={cn(td, "text-right tabular-nums whitespace-nowrap")}>{inr(sum(k))}</td>

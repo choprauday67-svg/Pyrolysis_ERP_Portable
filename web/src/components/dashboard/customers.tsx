@@ -1,5 +1,5 @@
 /**
- * Customers (Admin, Accountant) — replaces frontend/customers.html.
+ * Customers (Admin, Accountant).
  * The Accountant adds and edits; only the Admin deletes (server-enforced).
  */
 import { Pencil, Trash2, UserPlus } from "lucide-react";

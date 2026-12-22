@@ -1,5 +1,5 @@
 /**
- * Profit analytics (Admin, Accountant) — replaces frontend/analytics.html.
+ * Profit analytics (Admin, Accountant).
  * Reads GET /api/analytics/profit only. Per-product figures come from the
  * dispatch (sales) records with estimated costs; revenue on the dashboard is
  * net sales of issued invoices — the reconciliation table explains the gap.

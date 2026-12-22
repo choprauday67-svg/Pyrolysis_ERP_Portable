@@ -418,6 +418,9 @@ def approve_salary(request: Request, user: CurrentUser = Depends(require_admin))
                                     f"({len(pending)} still to mark as deducted, defer or void)")
             deduction = from_paise(pr.sum_paise(i.get("action_amount") for i in items if i.get("action") == "deducted"))
             gross = round2(w["monthly_salary"])
+            if to_paise(deduction) > to_paise(gross):  # the salary was lowered after the deduction
+                raise _Refusal(409, f"The deductions for {month} (₹{deduction:,.2f}) are more than the salary "
+                                    f"(₹{gross:,.2f}). Undo a deduction and enter a smaller amount.")
             net = from_paise(to_paise(gross) - to_paise(deduction))
             # The wage cost of the month is the GROSS salary: the part recovered from an
             # advance was paid out earlier as cash (an advance receivable, never in

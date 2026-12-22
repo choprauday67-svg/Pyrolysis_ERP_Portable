@@ -8,8 +8,8 @@ and reuses the old frontend's session storage (`localStorage.token`,
 It is **the served frontend** since the Phase 6 switch-over: FastAPI serves
 `web/dist` (`STATIC_ROOT`), the Docker image builds it in a Node stage, and
 Vercel builds it (`vercel.json` `buildCommand`). The classic pages redirect
-(301) to their new screens. `../frontend/` is kept, unserved, until a Vercel
-preview has been checked; then it is removed.
+(301) to their new screens. The first
+frontend (`frontend/`) was removed on 2026-12-22.
 
 ## Run
 
@@ -141,5 +141,3 @@ whole lifecycle from `mock/orders-mock.ts`.
 
 Order screens are rebuilt (above); open points for the final audit are in
 `docs/KNOWN_ISSUES.md` ("Order screens in the new frontend").
-
-Still to do: check a Vercel preview, then remove `frontend/`.

@@ -1,6 +1,6 @@
 /**
  * One order: details, history and every action the signed-in role may take.
- * Replaces the order modals of the classic dashboard (frontend/biz-dashboard.js).
+ * Replaces the order modals of the classic dashboard (removed).
  *
  *   Buyer       submit payment (POST /:id/payment), download the GST invoice
  *   Accountant  verify / reject payment, order history, download the invoice

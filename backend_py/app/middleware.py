@@ -22,8 +22,8 @@ from .jsonutil import UNDEFINED, error_response, js_length
 
 log = logging.getLogger("pyrolysis.api")
 
-# Prefixes served by FastAPI. Keep in step with FASTAPI_PREFIXES in
-# backend/middleware/fastapiProxy.js and the rewrites in vercel.json.
+# Prefixes served by FastAPI. Add a new router's prefix here
+# (vercel.json already sends every /api/* path to the function).
 MIGRATED_PREFIXES = (
     "/api/customers",
     "/api/suppliers",

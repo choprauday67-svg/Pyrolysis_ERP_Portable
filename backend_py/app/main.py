@@ -2,7 +2,7 @@
 
 Run locally:  python -m uvicorn app.main:app --port 5000 --no-server-header
 It serves /api/* and, outside Vercel, the static frontend (app/frontend.py).
-On Vercel it is the function api/pyapi.py, and vercel.json serves frontend/.
+On Vercel it is the function api/pyapi.py, and vercel.json serves web/dist.
 """
 
 from __future__ import annotations

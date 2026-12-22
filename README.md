@@ -1,7 +1,7 @@
 # Pyrolysis ERP
 
 ERP for Harit Mangal Industries: a FastAPI backend (`backend_py/`) and a
-static frontend (`frontend/`). Production runs on Vercel with a Neon
+React frontend (`web/`). Production runs on Vercel with a Neon
 PostgreSQL database. **PostgreSQL is the only supported database.**
 (The former Express backend was replaced in Phase 5; see
 `docs/FASTAPI_MIGRATION.md`.)
@@ -73,9 +73,7 @@ are never created in production.
 
 ## Development
 
-- Frontend: `frontend/` (plain HTML/JavaScript) — what is served today
-- New frontend (Phase 6, in progress, not served yet): `web/` — React +
-  Vite + TypeScript + Tailwind. `npm install` then `npm run dev` (proxies
+- Frontend: `web/` — React + Vite + TypeScript + Tailwind. `npm install` then `npm run dev` (proxies
   `/api` to uvicorn on port 5000) or `npm run dev:mock` (no backend needed).
   See `web/README.md`.
 - Backend: `backend_py/` (FastAPI); `backend/` now holds only the SQL schema,
