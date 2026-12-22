@@ -51,6 +51,7 @@ from ..intl import inr_amount, to_locale_string_en_in
 from ..pdf import data as pdf_data
 from ..pdf.invoice import generate_invoice_pdf
 from ..invoice_numbering import next_invoice_number
+from ..hsn import HSN
 from ..jsonutil import (UNDEFINED, api_response, error_response, js_get, js_number, js_parse_float, js_string,
                         js_trim, js_truthy, node_rows)
 from ..money import gst_breakdown, round2
@@ -65,9 +66,6 @@ buyer = require_roles("Buyer")
 accountant = require_roles("Accountant")
 
 GST_RATE_PERCENT = 18
-# HSN codes the plant bills under (owner, 2026-12-18); the invoice form uses the same (web invoices.tsx).
-HSN = {"Oil": "27101990", "Pyrolysis Oil": "27101990", "Carbon Black": "28030010", "Steel": "72044900",
-       "Steel Wire": "72044900"}
 UNITS = {"Oil": "Litre", "Pyrolysis Oil": "Litre", "Carbon Black": "kg", "Steel": "kg", "Steel Wire": "kg"}
 BEFORE_SHIPPING = ["Pending Payment", "Pending Approval", "Accepted", "Processing"]
 FINISHED = ["Completed", "Rejected", "Cancelled"]

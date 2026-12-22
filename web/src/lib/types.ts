@@ -267,6 +267,20 @@ export interface MonthlyProfit {
   profit: number;
   profit_percentage: number | string;
   revenue_basis: string;
+  /** Direct cost lines with nothing recorded: the margin isn't meaningful until this is empty. */
+  missing_costs: string[];
+  is_mtd: boolean;
+}
+
+/** GET /api/reports/action-needed */
+export interface ActionNeeded {
+  date: string;
+  month: string;
+  batches_today: { count: number; completed: number };
+  high_value_threshold: number;
+  review_flags: { key: string; title: string; action: string; count: number; taxable: number; invoices: string[] }[];
+  unrecovered_advances: { count: number; amount: number };
+  missing_costs: string[];
 }
 
 export interface GstRow {

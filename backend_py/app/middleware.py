@@ -55,7 +55,7 @@ LITERAL_SEGMENTS = {"login", "register", "me", "summary", "limits", "prices", "b
                     "monthly-profit", "excel", "product-revenue", "expenses", "gst-sales", "commodities", "price",
                     "history", "histories", "valuation", "calculate", "health", "zoho-sync",
                     "payment-details", "bank-details", "notifications", "advances", "deduct", "defer",
-                    "void", "actions", "approve", "refund", "zoho-void-failures", "retry"}
+                    "void", "actions", "approve", "refund", "zoho-void-failures", "retry", "action-needed"}
 
 # Audit M7: enforced (it was report-only). The React build has no inline scripts.
 CSP = "; ".join([

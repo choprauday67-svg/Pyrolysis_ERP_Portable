@@ -1,7 +1,7 @@
 """Development-only: draws a document with the server's real generators for the
 mock API (`npm run dev:mock`), so downloads look exactly like production.
 
-  stdin  JSON {"kind": "invoice" | "gst" | "excel", ...}
+  stdin  JSON {"kind": "invoice" | "gst" | "excel" | "flags" | "payroll-…", ...}
   stdout the file bytes (PDF or .xlsx)
 
 Run with backend_py's virtualenv (mock/api-mock.ts does this). No database is
@@ -43,6 +43,11 @@ def main() -> None:
     elif kind == "excel":
         from app.reports_export import monthly_profit_workbook
         body = monthly_profit_workbook(req["month"], req["fin"], req.get("detail"))
+    elif kind == "flags":  # JSON, for the Action needed strip
+        from app.reports_export import missing_direct_costs
+        from app.review_flags import HIGH_VALUE, review_flags
+        body = json.dumps({"high_value_threshold": HIGH_VALUE, "missing_costs": missing_direct_costs(req["expenses"]),
+                           "review_flags": review_flags(req["rows"], req["items"], req.get("company") or {})}).encode()
     elif kind in ("payroll-pdf", "payroll-excel"):
         from app.payroll_export import payroll_pdf, payroll_workbook
         render = payroll_pdf if kind == "payroll-pdf" else payroll_workbook
