@@ -1,6 +1,6 @@
 /**
- * Client for the FastAPI backend. Same session storage as the old frontend
- * (frontend/biz-modules.js), so both UIs can run side by side:
+ * Client for the FastAPI backend. Session storage keys (kept from the
+ * first frontend, so existing sign-ins carry over):
  *   localStorage.token (and authToken) — JWT bearer token
  *   localStorage.user                   — {id, name, email, role}
  * A 401 on an authenticated request ends the session.
@@ -104,17 +104,4 @@ export async function api<T>(path: string, { method = "GET", body, auth = true, 
     throw new ApiError(res.status, messageOf(data) ?? `Request failed (${res.status})`);
   }
   return data as T;
-}
-
-/** The role the old frontend read from the JWT payload; the server always re-checks it. */
-export function roleFromToken(token: string | null): Role | null {
-  if (!token) return null;
-  try {
-    const part = token.split(".")[1];
-    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-    const role = (JSON.parse(json) as { role?: string }).role;
-    return (role as Role) ?? null;
-  } catch {
-    return null;
-  }
 }

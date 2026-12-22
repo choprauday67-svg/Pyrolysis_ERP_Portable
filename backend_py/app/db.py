@@ -70,10 +70,5 @@ def transaction() -> Iterator[Connection]:
 
 
 def advisory_lock(conn: Connection, name: str) -> None:
-    """Transaction-scoped lock shared with Node's tx.lock(name)."""
+    """Transaction-scoped lock, released on commit or rollback."""
     conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": str(name)})
-
-
-def is_unique_violation(err: BaseException) -> bool:
-    orig = getattr(err, "orig", err)
-    return getattr(orig, "sqlstate", None) == "23505"

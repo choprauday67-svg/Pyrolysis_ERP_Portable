@@ -2,9 +2,8 @@
 
 INVyyyymm-nnnn, month in business time (Asia/Kolkata); the counter in
 invoice_sequences only goes up, so numbers are never reused. Runs on the
-caller's transaction under the same advisory lock as Node ('invoice_number'),
-so both services serialise against each other. Bookings (still Node) use the
-Node copy; both read and write the same counter.
+caller's transaction under the 'invoice_number' advisory lock. Orders and the
+invoice screen both use it.
 """
 
 from __future__ import annotations

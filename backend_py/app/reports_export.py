@@ -22,7 +22,6 @@ against spreadsheet formulas, and formula results are stored in the file (app/xl
 from __future__ import annotations
 
 import datetime as dt
-import io
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 

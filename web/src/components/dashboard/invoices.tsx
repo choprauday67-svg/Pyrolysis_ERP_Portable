@@ -1,5 +1,5 @@
 /**
- * Invoices (Admin, Accountant) — replaces frontend/invoice.html.
+ * Invoices (Admin, Accountant).
  * Same API and rules: Draft → issued (Pending/Paid/Overdue, locked) → Cancelled
  * (keeps its number, needs a reason). Only the Admin deletes, and only drafts
  * that did not come from an order. Tax shown here is a preview; the server

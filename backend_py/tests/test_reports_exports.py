@@ -25,6 +25,7 @@ from app.hsn import commodity_of, filing_hsn, hsn_issue
 from app.pdf.gst_report import gst_sales_pdf, period_label
 from app.reports_export import inr_format, missing_direct_costs, monthly_profit_workbook, previous_month
 from app.review_flags import is_placeholder_name, review_flags
+from app.routers import reports as reports_router
 from app.xlsx_values import formula_values, save_with_values
 
 NOW = dt.datetime(2026, 12, 18, 9, 0, tzinfo=dt.timezone.utc)
@@ -386,6 +387,14 @@ class Endpoints(Base):
         clock = mock.patch("app.routers.reports.today_local", return_value="2026-12-18")
         clock.start()
         self.addCleanup(clock.stop)
+
+    def test_every_report_is_role_gated(self):
+        paths = [r.path for r in reports_router.router.routes]
+        self.assertGreaterEqual(len(paths), 9)
+        for path in paths:
+            self.assertEqual(CLIENT.get(path).status_code, 401, path)
+            self.assertEqual(CLIENT.get(path, headers=auth("Buyer")).status_code, 403, path)
+            self.assertNotIn(CLIENT.get(path, headers=auth("Accountant")).status_code, (401, 403), path)
 
     def test_monthly_excel(self):
         before = run_sql("SELECT * FROM invoices") + run_sql("SELECT * FROM invoice_items")

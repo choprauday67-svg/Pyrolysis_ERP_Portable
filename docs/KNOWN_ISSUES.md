@@ -7,6 +7,26 @@ where they have been overtaken. Code at `12b1084` (`phase-1-security`, not
 pushed). Production still runs the September 2026 deployment (Express,
 pre-Phase 1).
 
+### Cleanup and audit (2026-12-22)
+
+Removed: `frontend/`, the Helvetica AFM files, the pdfmake layout port in `app/pdf/engine.py` (only `roboto()`
+was used) and unused helpers. Fixed, each with a test that failed before unless noted:
+
+- `PUT /api/invoices/:id` on an issued invoice ignored a changed HSN or unit but answered "Invoice updated"; now 409.
+- The same endpoint could overwrite a cancellation made at the same moment (Cancelled became Paid); now 409.
+- Two people issuing one draft through that endpoint could each take a number. The draft is now claimed by a
+  conditional UPDATE. The order of statements is tested; two real PostgreSQL sessions were not.
+- Approving a salary lowered below the deductions already recorded gave a negative net pay; now 409.
+- The GST table on the Reports page added cancelled invoices to its totals; the PDF never did. (No UI test suite.)
+
+Open, not changed:
+
+- A deduction or deferral can be recorded for a future month, though a future month can't be approved.
+- Editing or deleting a Completed batch doesn't check that its output is already sold; stock then shows 0.
+- `/demo/corbel` (template demo) is public in Production; `web/public/assets/logo.png` is unused in the code but public.
+- Routes the new UI doesn't call (`/api/suppliers`, `/api/market-trends`, `/api/settings/limits|prices|bulk`) are kept
+  as part of the API contract.
+
 ### Report exports (2026-12-22)
 
 - **No migration is needed.** 008's five columns are present on Production and on `staging-phase0` (catalog check).
@@ -258,8 +278,8 @@ sideways, labelled account menu). Data cleanup plan: `docs/DATA_CLEANUP_PLAN.md`
 - 500s that expose database messages (expenses, inventory, sales, market
   trends); duplicate GSTIN → 500 instead of 409.
 - Order lists without paging; JS bundle over 500 kB (code splitting).
-- Remove the unserved classic `frontend/` after the preview (it still holds
-  the old hard-coded bank details).
+- ~~Remove the unserved classic `frontend/`~~ *(removed 2026-12-22; its old
+  hard-coded bank details stay readable in the Git history).*
 - Month filters on timestamp columns use UTC (see "Open: later phases").
 
 ## Phase 5: FastAPI migration (complete; final audit pending)
@@ -793,8 +813,8 @@ the guarded fake database and the mock.
   not set up yet" and unpaid invoice PDFs say "Payment details not configured".
   The Admin must enter the real details after deploying.
 - The old hard-coded values (HDFC / SBI, IFSC `HDFC0001234`, account
-  50200088921822, `haritmangal@upi`) are gone from `web/`; they remain in the
-  unserved classic `frontend/biz-dashboard.js`, removed with `frontend/`.
+  50200088921822, `haritmangal@upi`) are gone from `web/`; the
+  classic `frontend/` that still held them was removed on 2026-12-22.
 - Deliberate PDF changes: an unpaid invoice with no bank details shows the
   "not configured" note instead of a bank box of dashes, and "Account Name" no
   longer falls back to the company name.

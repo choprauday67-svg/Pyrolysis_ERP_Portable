@@ -473,6 +473,10 @@ def _changes_content(invoice, items, body: dict, prepared: dict) -> bool:
                 or to_paise(stored["rate"]) != to_paise(n["rate"])
                 or to_paise(stored["total_amount"]) != to_paise(n["total_amount"])):
             return True
+        for key in ("hsn_code", "unit"):  # printed on the invoice; not sent = unchanged
+            sent = js_get(body["items"][i], key)
+            if sent is not UNDEFINED and not _same_text(stored[key], sent):
+                return True
     return False
 
 
@@ -661,7 +665,13 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
                 return blocked
             if body["payment_status"] != invoice["payment_status"]:
                 with transaction() as conn:
-                    _update_invoice_row(conn, invoice["id"], {"payment_status": body["payment_status"]})
+                    changed = execute(conn, "UPDATE invoices SET payment_status = ?, updated_at = CURRENT_TIMESTAMP "
+                                            "WHERE id = ? AND payment_status = ?",
+                                      [body["payment_status"], invoice["id"],
+                                       invoice["payment_status"]])["affectedRows"]
+                if changed != 1:
+                    return _conflict("This invoice was changed by someone else just now. Refresh and try again.",
+                                     _read(_get_by_id, invoice["id"]))
                 if body["payment_status"] == "Paid":
                     _zoho_paid(invoice["id"])
             return api_response({"success": True, "message": "Invoice updated"})
@@ -687,8 +697,10 @@ def update_invoice(invoice_id: str, request: Request, user: CurrentUser = Depend
         issued_number = None
         try:
             with transaction() as conn:
-                rows = execute(conn, "SELECT payment_status FROM invoices WHERE id = ?", [invoice["id"]])
-                stale = not rows or rows[0]["payment_status"] != "Draft"
+                # Claims the draft: a second request waits here, then finds it issued.
+                stale = execute(conn, "UPDATE invoices SET payment_status = ?, updated_at = CURRENT_TIMESTAMP "
+                                      "WHERE id = ? AND payment_status = 'Draft'",
+                                [body["payment_status"], invoice["id"]])["affectedRows"] != 1
                 if not stale:
                     _update_invoice_row(conn, invoice["id"], data)
                     _write_items(conn, invoice["id"], body["items"], normalized)

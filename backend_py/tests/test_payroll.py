@@ -367,6 +367,25 @@ class AdvanceTests(Base):
         r = CLIENT.post("/api/payroll/approve", json={"worker_id": wid, "month": "2027-01"}, headers=auth("Admin"))
         self.assertEqual(r.status_code, 400)                 # future month
 
+    def test_salary_lowered_below_the_deductions(self):
+        """Net pay can't go below zero when the salary is lowered after a deduction was recorded."""
+        wid = self.worker(salary=12000)
+        adv = self.advance(wid, amount=10000)["data"]
+        CLIENT.post(f"/api/payroll/advances/{adv['id']}/deduct", json={"month": "2026-12"}, headers=auth("Admin"))
+        r = CLIENT.put(f"/api/workers/{wid}", json={"name": "Ramesh", "monthly_salary": 8000}, headers=auth("Admin"))
+        self.assertEqual(r.status_code, 200, r.text)
+        approve = lambda: CLIENT.post("/api/payroll/approve", json={"worker_id": wid, "month": "2026-12"},  # noqa: E731
+                                      headers=auth("Admin"))
+        r = approve()
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("more than the salary", r.json()["message"])
+        self.assertEqual(self.query("SELECT COUNT(*) AS n FROM payroll_records")[0]["n"], 0)
+        self.assertEqual(self.query("SELECT COUNT(*) AS n FROM expenses WHERE type = 'Labor'")[0]["n"], 0)
+        CLIENT.delete(f"/api/payroll/advances/{adv['id']}/actions/2026-12", headers=auth("Admin"))
+        CLIENT.post(f"/api/payroll/advances/{adv['id']}/deduct", json={"month": "2026-12", "amount": 8000},
+                    headers=auth("Admin"))
+        self.assertEqual(approve().json()["data"]["net_pay"], 0)
+
     def test_past_month_wage_expense_is_dated_in_that_month(self):
         wid = self.worker(salary=15000.5)
         r = CLIENT.post("/api/payroll/approve", json={"worker_id": wid, "month": "2026-11"}, headers=auth("Admin"))
