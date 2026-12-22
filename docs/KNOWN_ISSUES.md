@@ -21,6 +21,9 @@ was used) and unused helpers. Fixed, each with a test that failed before unless 
 
 Open, not changed:
 
+- A Netlify site (`zesty-alfajores-577645`) is also connected to the repository and publishes the whole repo as static
+  files. `/frontend/*` was reachable there (without an API, so not usable) until this branch is merged. Nothing in the
+  repo configures it; disconnect it in Netlify if it isn't needed.
 - A deduction or deferral can be recorded for a future month, though a future month can't be approved.
 - Editing or deleting a Completed batch doesn't check that its output is already sold; stock then shows 0.
 - `/demo/corbel` (template demo) is public in Production; `web/public/assets/logo.png` is unused in the code but public.
